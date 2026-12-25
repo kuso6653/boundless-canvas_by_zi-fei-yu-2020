@@ -1,0 +1,15 @@
+.venv/
+venv/
+__pycache__/
+*.py[cod]
+.pytest_cache/
+.mypy_cache/
+work/
+data/
+*.log
+.env
+config.json
+colab-token.json
+*.part
+.idea/
+.vscode/

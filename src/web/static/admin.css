@@ -1,0 +1,27 @@
+/* 管理页。颜色和按钮沿用 base.css。 */
+.admin { width: min(880px, 100%); margin: 0 auto; padding: 8px var(--gutter) 72px; display: flex; flex-direction: column; gap: 22px; }
+.admin section { display: flex; flex-direction: column; gap: 14px; padding: 22px; border-radius: var(--r-l); background: var(--panel); box-shadow: var(--shade); }
+.admin h1, .admin h2 { font-size: var(--t-l); }
+.lead, .fact { margin: 0; color: var(--soft); line-height: 1.6; }
+.admin form, .channel { display: grid; gap: 12px; }
+.admin label { display: grid; gap: 6px; color: var(--soft); font-size: var(--t-s); }
+.admin label span { color: var(--soft); }
+.admin input[type="text"], .admin input[type="url"], .admin input[type="password"], .admin select {
+  width: 100%; min-height: 44px; padding: 0 12px; border: 0; border-radius: var(--r-m); background: var(--well); color: var(--ink);
+}
+.admin .check { display: flex; align-items: center; gap: 8px; min-height: 32px; }
+.admin .check input { width: 18px; height: 18px; }
+.admin .row { display: flex; flex-wrap: wrap; align-items: center; gap: 12px; }
+.channel { margin-top: 8px; padding-top: 16px; border-top: 1px solid var(--line); }
+.channel header { display: flex; align-items: baseline; justify-content: space-between; gap: 12px; }
+.channel header strong { color: var(--ink); font-size: var(--t-m); }
+.channel header span, .job small { color: var(--soft); }
+.jobs { display: flex; flex-direction: column; }
+.job { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 4px 12px; padding: 12px 0; border-top: 1px solid var(--line); }
+.job p { margin: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.job .acts { grid-row: span 2; display: flex; align-items: center; gap: 4px; }
+@media (max-width: 640px) {
+  .admin section { padding: 16px; }
+  .job { grid-template-columns: 1fr; }
+  .job .acts { grid-row: auto; }
+}

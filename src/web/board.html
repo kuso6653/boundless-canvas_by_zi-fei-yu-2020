@@ -1,0 +1,138 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="color-scheme" content="light dark">
+<title>画布 - 让图动起来</title>
+<link rel="icon" href="/static/icon.svg" type="image/svg+xml">
+<link rel="stylesheet" href="/static/font/font.css">
+<link rel="stylesheet" href="/static/base.css">
+<link rel="stylesheet" href="/static/board.css">
+<script src="/static/common.js" defer></script>
+<script src="/static/board.js" defer></script>
+</head>
+<body class="desk">
+<header class="bar">
+  <a class="brand" href="/"><img src="/static/icon.svg" alt="">让图动起来</a>
+  <nav class="tabs" aria-label="页面"><a href="/">创作</a><a href="/board" aria-current="page">画布</a><a href="/admin" data-admin hidden>管理</a></nav>
+  <details class="menu" id="menu">
+    <summary title="换一张画布、改名或新建"><span id="board-name">画布</span><svg class="icon" aria-hidden="true"><use href="/static/icons.svg#down-s"/></svg></summary>
+    <div class="sheet">
+      <h2>我的画布</h2>
+      <div id="board-list"></div>
+      <button type="button" class="calm" id="board-new">新建一张画布</button>
+      <label for="rename">给这张画布改名</label>
+      <input id="rename" maxlength="40" autocomplete="off">
+      <button type="button" class="quiet danger" id="board-delete">删掉这张画布</button>
+    </div>
+  </details>
+  <p id="today"></p>
+  <span id="me"></span>
+  <button type="button" class="quiet" id="logout">退出</button>
+</header>
+
+<main class="space" id="space" aria-label="画布">
+  <div class="world" id="world">
+    <svg class="edges" id="edges" aria-hidden="true"></svg>
+  </div>
+  <div class="lasso" id="lasso" hidden></div>
+
+  <div class="start" id="start" hidden>
+    <div class="pitch">
+      <h1>放一张图，<br>拍成一段故事</h1>
+      <p>同一张图写上不同的要求，就能分出好几条视频。挑喜欢的接着拍，再放进下面的故事，连成一条。</p>
+      <div class="picks">
+        <button type="button" class="main" id="start-add">选图片</button>
+        <button type="button" class="calm" id="start-works">从做过的作品里挑</button>
+      </div>
+      <p class="hint">也可以把图直接拖进来，或者复制后按 Ctrl+V。</p>
+    </div>
+    <div class="demo" aria-hidden="true">
+      <svg viewBox="0 0 860 470" preserveAspectRatio="none"><path d="M300 222C360 222 336 62 396 62M300 222H396M300 222C360 222 336 382 396 382"/><path class="cut" d="M596 62H660"/></svg>
+      <figure class="source"><div class="shot"><img src="/static/sample/train.jpg" alt=""></div><figcaption>你的一张图</figcaption></figure>
+      <figure class="take a"><div class="shot v1"><img src="/static/sample/train.jpg" alt=""></div><b>第 1 段</b><figcaption>火车头冒着白烟开近</figcaption></figure>
+      <figure class="take b"><div class="shot v2"><img src="/static/sample/train.jpg" alt=""></div><figcaption>风车慢慢转起来</figcaption></figure>
+      <figure class="take c"><div class="shot v3"><img src="/static/sample/train.jpg" alt=""></div><b>第 3 段</b><figcaption>镜头跟着车厢走</figcaption></figure>
+      <figure class="take d"><div class="shot v4"><img src="/static/sample/train.jpg" alt=""></div><b>第 2 段</b><figcaption>接着拍：开过小镇</figcaption></figure>
+    </div>
+  </div>
+  <p class="landing" aria-hidden="true">松开就放进画布</p>
+
+  <div class="rail">
+    <div class="adders" id="adders" role="toolbar" aria-label="往画布里加东西">
+      <button type="button" class="first" id="add" title="也可以拖进来，或按 Ctrl+V 粘贴"><svg class="icon" aria-hidden="true"><use href="/static/icons.svg#image"/></svg>加图片</button>
+      <button type="button" id="open-works" aria-expanded="false" aria-controls="works" title="把做过的视频放进画布"><svg class="icon" aria-hidden="true"><use href="/static/icons.svg#works"/></svg>加作品</button>
+    </div>
+    <div class="tools" id="tools" role="toolbar" aria-label="整理和查看">
+      <button type="button" id="undo" title="撤销上一步（Ctrl+Z）" disabled><svg class="icon" aria-hidden="true"><use href="/static/icons.svg#undo"/></svg><span>撤销</span></button>
+      <button type="button" id="tidy" title="按来历从左到右排好"><svg class="icon" aria-hidden="true"><use href="/static/icons.svg#tidy"/></svg><span>排整齐</span></button>
+      <button type="button" id="fit" title="把所有卡片放进窗口（F）"><svg class="icon" aria-hidden="true"><use href="/static/icons.svg#full"/></svg><span>看全部</span></button>
+      <div class="zoom" role="group" aria-label="缩放">
+        <button type="button" id="zoom-out" aria-label="缩小" title="缩小（滚轮也行）"><svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M6.500 12h11"/></svg></button>
+        <button type="button" id="zoom" title="回到原来大小">100%</button>
+        <button type="button" id="zoom-in" aria-label="放大" title="放大（滚轮也行）"><svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M6.500 12h11M12 6.500v11"/></svg></button>
+      </div>
+      <details class="keys" id="keys">
+        <summary aria-label="操作和快捷键" title="操作和快捷键"><svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><rect x="2.800" y="6" width="18.400" height="12" rx="3"/><path d="M6.500 10h.01M10.200 10h.01M13.800 10h.01M17.500 10h.01M8.500 14.200h7"/></svg></summary>
+        <div class="sheet">
+          <h2>操作和快捷键</h2>
+          <dl>
+            <div><dt>移动画布</dt><dd>拖空白处，或按住<kbd>空格</kbd>拖</dd></div>
+            <div><dt>放大缩小</dt><dd>滚轮</dd></div>
+            <div><dt>框选几张</dt><dd>按住<kbd>Shift</kbd>在空白处拖</dd></div>
+            <div><dt>多选</dt><dd>按住<kbd>Shift</kbd>点卡片</dd></div>
+            <div><dt>全选</dt><dd><kbd>Ctrl</kbd><kbd>A</kbd></dd></div>
+            <div><dt>放大看，对比看</dt><dd>双击，或<kbd>Enter</kbd></dd></div>
+            <div><dt>挪动选中的</dt><dd>方向键，加<kbd>Shift</kbd>走得远</dd></div>
+            <div><dt>移出画布</dt><dd><kbd>Delete</kbd></dd></div>
+            <div><dt>撤销</dt><dd><kbd>Ctrl</kbd><kbd>Z</kbd></dd></div>
+            <div><dt>看全部</dt><dd><kbd>F</kbd></dd></div>
+            <div><dt>粘贴图片</dt><dd><kbd>Ctrl</kbd><kbd>V</kbd></dd></div>
+            <div><dt>写好要求后生成</dt><dd><kbd>Ctrl</kbd><kbd>Enter</kbd></dd></div>
+            <div><dt>取消选中</dt><dd><kbd>Esc</kbd></dd></div>
+          </dl>
+        </div>
+      </details>
+    </div>
+  </div>
+  <input type="file" id="file" accept="image/jpeg,image/png,image/webp" multiple tabindex="-1" aria-label="选择图片" hidden>
+
+  <aside class="works-box" id="works" aria-label="做过的作品" hidden>
+    <header><h2>做过的作品</h2><p>点一下放进画布</p><button type="button" id="works-close" aria-label="收起作品" title="收起（Esc）"><svg class="icon" aria-hidden="true"><use href="/static/icons.svg#x"/></svg></button></header>
+    <div class="pile" id="works-list"></div>
+  </aside>
+
+  <div class="dock" id="dock" role="group" aria-label="选中的卡片" hidden></div>
+  <p class="notice" id="offline" role="status" hidden></p>
+  <p class="toast" id="toast" role="status" hidden></p>
+</main>
+
+<section class="story" id="story" aria-label="故事">
+  <div class="story-head">
+    <h2>故事</h2>
+    <p id="story-note"></p>
+  </div>
+  <ol class="reel" id="reel"></ol>
+  <div class="story-end">
+    <div class="acts" id="story-acts"></div>
+    <p class="made">视频由 AI 生成，使用 MiniMax H3 模型</p>
+  </div>
+</section>
+
+<dialog class="viewer" id="viewer" aria-labelledby="viewer-title">
+  <div class="viewer-grid" id="viewer-grid"></div>
+  <div class="viewer-bar" id="viewer-bar"></div>
+  <div class="viewer-head"><h2 id="viewer-title"></h2><button type="button" class="calm" id="viewer-close" title="Esc"><svg class="icon" aria-hidden="true"><use href="/static/icons.svg#x"/></svg>关闭</button></div>
+</dialog>
+
+<section class="small">
+  <a class="brand" href="/"><img src="/static/icon.svg" alt="">让图动起来</a>
+  <img src="/static/sample/dragon.jpg" alt="">
+  <h1>画布要在电脑上用</h1>
+  <p>这里要拖图、连线、排故事，窄屏幕放不下。用手机可以去创作页做视频，做好的回到电脑上，在画布里点「加作品」就能接着排。</p>
+  <a class="main" href="/">去创作页</a>
+</section>
+<noscript><p class="notice">这个页面需要打开 JavaScript 才能用。</p></noscript>
+</body>
+</html>

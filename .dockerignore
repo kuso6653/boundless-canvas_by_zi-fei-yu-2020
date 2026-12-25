@@ -1,0 +1,13 @@
+.git
+.venv
+venv
+work
+data
+**/__pycache__
+**/*.py[cod]
+.pytest_cache
+.env
+config.json
+tests
+*.md
+deploy

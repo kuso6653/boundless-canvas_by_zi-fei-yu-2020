@@ -1,0 +1,360 @@
+"""画布：图片素材、卡片摆放、从视频取一帧、把多段拼成一条。
+
+画布只记卡片的位置和来历。图片是素材，视频是网关里的任务；移出画布或删掉画布都不会删作品。
+"""
+import json
+import logging
+import math
+import os
+import queue
+import re
+import secrets
+import threading
+import time
+from datetime import datetime
+
+from PIL import Image
+
+import h3core
+from basics import BEIJING, Fail, file_words, save_backup, write_json
+
+log = logging.getLogger("h3")
+
+MAX_BOARDS, MAX_CARDS, MAX_STORY, MAX_ASSETS = 20, 200, 40, 500
+THUMB_SIDE = 800
+CARD_ID = re.compile(r"[a-z0-9]{6,16}")
+RATE = 48000
+
+
+def grab_frame(path, at=None):
+    """视频在 at 秒时的画面；at 为空取最后一帧。"""
+    import av
+
+    with av.open(str(path)) as box:
+        last = None
+        for frame in box.decode(video=0):
+            if last is not None and at is not None and frame.time > at + 0.001:
+                break
+            last = frame
+        if last is None:
+            raise ValueError("视频里没有画面")
+        return last.to_image().convert("RGB")
+
+
+def join_videos(paths, out, on_clip=lambda n: None):
+    """按顺序拼成一条。尺寸取最大的一段，其余等比缩放、补边；每段的声音都对齐到自己的画面长度。"""
+    import av
+    import numpy as np
+
+    sizes = []
+    for path in paths:
+        with av.open(str(path)) as box:
+            sizes.append((box.streams.video[0].width, box.streams.video[0].height))
+    size = max(sizes, key=lambda s: s[0] * s[1])
+    with av.open(str(out), "w", format="mp4", options={"movflags": "+faststart"}) as made:
+        video = made.add_stream("libx264", rate=h3core.FPS, options={"crf": "17", "preset": "fast"})
+        video.width, video.height, video.pix_fmt = *size, "yuv420p"
+        audio = made.add_stream("aac", rate=RATE, layout="stereo")
+        audio.bit_rate = 192000
+        rest, at = np.zeros((2, 0), np.float32), 0
+
+        def send(samples):
+            nonlocal at
+            frame = av.AudioFrame.from_ndarray(np.ascontiguousarray(samples), format="fltp", layout="stereo")
+            frame.sample_rate, frame.pts = RATE, at
+            at += samples.shape[1]
+            made.mux(audio.encode(frame))
+
+        for n, path in enumerate(paths, 1):
+            shown, parts = 0, []
+            with av.open(str(path)) as box:
+                sound = box.streams.audio[0] if box.streams.audio else None
+                to_stereo = av.AudioResampler(format="fltp", layout="stereo", rate=RATE)
+                for frame in box.decode(*[s for s in (box.streams.video[0], sound) if s]):
+                    if isinstance(frame, av.VideoFrame):
+                        shown += 1
+                        if (frame.width, frame.height) == size:
+                            picture = av.VideoFrame.from_ndarray(frame.to_ndarray(format="yuv420p"), format="yuv420p")
+                        else:
+                            picture = av.VideoFrame.from_image(contain(frame.to_image(), size))
+                        made.mux(video.encode(picture))
+                    else:
+                        parts += [f.to_ndarray() for f in to_stereo.resample(frame)]
+                if sound:
+                    parts += [f.to_ndarray() for f in to_stereo.resample(None)]
+            want = round(shown / h3core.FPS * RATE)
+            clip = np.concatenate(parts, 1)[:, :want] if parts else np.zeros((2, 0), np.float32)
+            clip = np.pad(clip, ((0, 0), (0, want - clip.shape[1])))
+            rest = np.concatenate([rest, clip.astype(np.float32)], 1)
+            while rest.shape[1] >= 1024:
+                send(rest[:, :1024])
+                rest = rest[:, 1024:]
+            on_clip(n)
+        if rest.shape[1]:
+            send(rest)
+        made.mux(video.encode())
+        made.mux(audio.encode())
+
+
+def contain(image, size):
+    k = min(size[0] / image.width, size[1] / image.height)
+    small = image.resize((max(1, round(image.width * k)), max(1, round(image.height * k))), Image.LANCZOS)
+    base = Image.new("RGB", size, "black")
+    base.paste(small, ((size[0] - small.width) // 2, (size[1] - small.height) // 2))
+    return base
+
+
+class Boards:
+    def __init__(self, data, backup, studio):
+        self.studio, self.backup = studio, backup
+        self.dirs = {k: data / k for k in ("assets", "boards", "films")}
+        for d in self.dirs.values():
+            d.mkdir(parents=True, exist_ok=True)
+        self.lock = threading.RLock()
+        self.assets, self.boards, self.films = (self._load(k) for k in ("assets", "boards", "films"))
+        for film in self.films.values():
+            if film["status"] == "running":
+                film.update(status="failed", error="服务重启，导出被打断了，请重新导出。")
+                self._save("films", film)
+        self._todo = queue.Queue()
+        threading.Thread(target=self._loop, daemon=True, name="h3-films").start()
+
+    def _load(self, kind):
+        rows = {}
+        for path in self.dirs[kind].glob("*.json"):
+            try:
+                row = json.loads(path.read_text(encoding="utf-8"))
+                rows[row["id"]] = row
+            except (OSError, ValueError, KeyError, TypeError) as e:
+                log.error("读不出来，跳过 %s：%s", path.name, e)
+        return rows
+
+    def _save(self, kind, row):
+        write_json(self.dirs[kind] / f"{row['id']}.json", row)
+
+    def owners(self):
+        with self.lock:
+            return {r["owner"] for rows in (self.assets, self.boards, self.films) for r in rows.values()}
+
+    @staticmethod
+    def _own(rows, key, user, what):
+        row = rows.get(key)
+        if not row or row["owner"] != user.name:
+            raise Fail(404, f"没有找到这{what}。")
+        return row
+
+    # --- 素材 ---
+
+    def asset(self, asset_id, user):
+        return self._own(self.assets, asset_id, user, "张图")
+
+    def asset_path(self, asset_id, thumb=False):
+        return self.dirs["assets"] / f"{asset_id}{'.t' if thumb else ''}.jpg"
+
+    def check_assets(self, user):
+        if sum(a["owner"] == user.name for a in self.assets.values()) >= MAX_ASSETS:
+            raise Fail(429, f"画布上的图片最多存 {MAX_ASSETS} 张，已经满了。")
+
+    def add_asset(self, user, image):
+        self.check_assets(user)
+        row = {"id": secrets.token_hex(12), "owner": user.name, "width": image.width, "height": image.height,
+               "created": time.time()}
+        image.save(self.asset_path(row["id"]), "JPEG", quality=95, subsampling=0)
+        small = image.copy()
+        small.thumbnail((THUMB_SIDE, THUMB_SIDE))
+        small.save(self.asset_path(row["id"], True), "JPEG", quality=86)
+        with self.lock:
+            self._save("assets", row)
+            self.assets[row["id"]] = row
+        return {k: row[k] for k in ("id", "width", "height")}
+
+    def asset_from_job(self, user, job, at):
+        """at 为 "source" 取原图，为数字取那一秒的画面，为空取最后一帧。"""
+        self.check_assets(user)
+        if at == "source":
+            path = self.studio.image_path(job)
+        else:
+            if not (at is None or isinstance(at, (int, float)) and math.isfinite(at) and at >= 0):
+                raise Fail(400, "时间不对。")
+            path = self.studio.video_path(job)
+        if not path.is_file():
+            raise Fail(410, "原来的文件已经不在了。")
+        try:
+            image = Image.open(path).convert("RGB") if at == "source" else grab_frame(path, at)
+        except ImportError:
+            raise Fail(501, "这台机器没装视频组件，取不了画面。") from None
+        return self.add_asset(user, image)
+
+    # --- 画布 ---
+
+    def listing(self, user):
+        rows = sorted((b for b in self.boards.values() if b["owner"] == user.name), key=lambda b: -b["updated"])
+        return [{"id": b["id"], "name": b["name"], "count": len(b["cards"])} for b in rows]
+
+    @staticmethod
+    def _name(name):
+        name = " ".join(str(name or "").split())
+        if not 1 <= len(name) <= 40:
+            raise Fail(400, "画布名字要 1 到 40 个字。")
+        return name
+
+    def create(self, user, name):
+        with self.lock:
+            if len(self.listing(user)) >= MAX_BOARDS:
+                raise Fail(429, f"最多 {MAX_BOARDS} 张画布，先删掉不用的。")
+            now = time.time()
+            row = {"id": secrets.token_hex(12), "owner": user.name, "name": self._name(name), "rev": 1,
+                   "created": now, "updated": now, "cards": [], "story": [], "film": None}
+            self._save("boards", row)
+            self.boards[row["id"]] = row
+        return row["id"]
+
+    def board(self, board_id, user):
+        return self._own(self.boards, board_id, user, "张画布")
+
+    def full(self, board_id, user):
+        with self.lock:
+            b = self.board(board_id, user)
+            used = {c["asset"] for c in b["cards"] if c["type"] == "image"}
+            return {**{k: b[k] for k in ("id", "name", "cards", "story")}, **self.live(board_id, user),
+                    "assets": {i: [self.assets[i]["width"], self.assets[i]["height"]] for i in used if i in self.assets}}
+
+    def live(self, board_id, user):
+        """轮询用：版本号、卡片对应的任务进度、导出进度。"""
+        with self.lock:
+            b = self.board(board_id, user)
+            jobs = {c["job"] for c in b["cards"] if c["type"] == "video"}
+            film = self.films.get(b["film"])
+            rev = b["rev"]
+        shown = film and {k: film[k] for k in ("id", "status", "error", "jobs", "done", "name")}
+        return {"rev": rev, "jobs": self.studio.views(jobs, user), "film": shown}
+
+    def save(self, board_id, user, body):
+        cards, story = self._check(user, body)
+        name = self._name(body.get("name"))
+        with self.lock:
+            b = self.board(board_id, user)
+            if body.get("rev") != b["rev"]:
+                raise Fail(409, "这张画布在别的窗口改过，已换成最新的。")
+            new = {**b, "name": name, "cards": cards, "story": story, "rev": b["rev"] + 1, "updated": time.time()}
+            self._save("boards", new)
+            self.boards[board_id] = new
+            return new["rev"]
+
+    def _check(self, user, body):
+        bad = Fail(400, "画布内容不正确，请刷新页面。")
+        raw, story = body.get("cards"), body.get("story")
+        if not isinstance(raw, list) or not isinstance(story, list):
+            raise bad
+        if len(raw) > MAX_CARDS:
+            raise Fail(400, f"一张画布最多放 {MAX_CARDS} 张卡片。")
+        if len(story) > MAX_STORY:
+            raise Fail(400, f"一个故事最多 {MAX_STORY} 段。")
+        cards = {}
+        for c in raw:
+            if not isinstance(c, dict) or not isinstance(c.get("id"), str) or not CARD_ID.fullmatch(c["id"]) \
+                    or c["id"] in cards:
+                raise bad
+            place = [c.get("x"), c.get("y")]
+            if not all(type(v) in (int, float) and abs(v) < 1e6 for v in place):
+                raise bad
+            row = {"id": c["id"], "type": c.get("type"), "x": round(place[0], 1), "y": round(place[1], 1),
+                   "from": c.get("from")}
+            if row["type"] == "image":
+                row["asset"] = self.asset(str(c.get("asset")), user)["id"]
+            elif row["type"] == "video":
+                job = self.studio.jobs.get(str(c.get("job")))
+                if not job or job.owner != user.name:
+                    raise Fail(404, "没有找到这条作品。")
+                if job.deleted:         # 撤销或旧窗口带回来的，不再放回去
+                    continue
+                row["job"] = job.id
+            else:
+                raise bad
+            cards[row["id"]] = row
+        for row in cards.values():
+            if row["from"] == row["id"] or row["from"] not in cards:
+                row["from"] = None
+        kept = [i for i in dict.fromkeys(i for i in story if isinstance(i, str))
+                if i in cards and cards[i]["type"] == "video"]
+        return list(cards.values()), kept
+
+    def forget(self, job_id):
+        """作品删掉了，画布和故事里的那一格也一起拿走，不然故事永远差一段、导不出来。"""
+        with self.lock:
+            for b in list(self.boards.values()):
+                gone = {c["id"] for c in b["cards"] if c.get("job") == job_id}
+                if not gone:
+                    continue
+                cards = [{**c, "from": None if c["from"] in gone else c["from"]} for c in b["cards"] if c["id"] not in gone]
+                new = {**b, "cards": cards, "story": [i for i in b["story"] if i not in gone], "rev": b["rev"] + 1}
+                self._save("boards", new)
+                self.boards[b["id"]] = new
+
+    def delete(self, board_id, user):
+        with self.lock:
+            self.board(board_id, user)
+            (self.dirs["boards"] / f"{board_id}.json").unlink(missing_ok=True)
+            del self.boards[board_id]
+
+    # --- 导出 ---
+
+    def film(self, film_id, user):
+        return self._own(self.films, film_id, user, "条成片")
+
+    def exporting(self, job_id):
+        with self.lock:
+            return any(f["status"] == "running" and job_id in f["jobs"] for f in self.films.values())
+
+    def film_path(self, film_id):
+        return self.dirs["films"] / f"{film_id}.mp4"
+
+    def export(self, board_id, user):
+        try:
+            import av  # noqa: F401
+        except ImportError:
+            raise Fail(501, "这台机器没装视频组件，导出不了。") from None
+        with self.lock:
+            b = self.board(board_id, user)
+            if any(f["owner"] == user.name and f["status"] == "running" for f in self.films.values()):
+                raise Fail(409, "上一条还在导出，等它做完。")
+            by_id = {c["id"]: c for c in b["cards"]}
+            jobs = [by_id[i]["job"] for i in b["story"]]
+            if len(jobs) < 2:
+                raise Fail(400, "故事里至少要有 2 段。")
+            for i in jobs:
+                job = self.studio.jobs[i]
+                if job.status != "done" or not self.studio.video_path(job).is_file():
+                    raise Fail(400, "故事里有还没做好的片段，等它做完或先移出去。")
+            stamp = datetime.now(BEIJING)
+            row = {"id": secrets.token_hex(12), "owner": user.name, "board": board_id, "jobs": jobs, "done": 0,
+                   "name": f"{stamp:%m%d-%H%M} {file_words(b['name'], 40) or '故事'}.mp4", "status": "running",
+                   "error": None, "created": time.time()}
+            self._save("films", row)
+            self.films[row["id"]] = row
+            self.boards[board_id] = {**b, "film": row["id"]}
+            self._save("boards", self.boards[board_id])
+        self._todo.put(row)
+        return row["id"]
+
+    def _loop(self):
+        while True:
+            film = self._todo.get()
+            out = self.film_path(film["id"])
+            part = out.with_suffix(".part")
+            try:
+                join_videos([self.studio.video_path(self.studio.jobs[i]) for i in film["jobs"]], part,
+                            lambda n: film.update(done=n))
+                os.replace(part, out)
+                film["status"] = "done"
+                log.info("成片 %s 导出完成，共 %d 段", film["id"], len(film["jobs"]))
+            except Exception:
+                log.exception("成片 %s 导出失败", film["id"])
+                part.unlink(missing_ok=True)
+                film.update(status="failed", error="拼接时出错了，请重试。")
+            try:
+                self._save("films", film)
+                if self.backup and film["status"] == "done":
+                    save_backup(self.backup, f"{film['name'][:-4]} {film['id'][:6]}.mp4", out)
+            except Exception as e:
+                log.error("成片 %s 没存好或备份失败：%s", film["id"], e)

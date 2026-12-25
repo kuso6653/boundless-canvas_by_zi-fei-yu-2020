@@ -1,0 +1,130 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="color-scheme" content="light dark">
+<meta name="description" content="放一张图，写一句话，得到一段 5 到 10 秒、带声音的视频。">
+<title>让图动起来</title>
+<link rel="icon" href="/static/icon.svg" type="image/svg+xml">
+<link rel="stylesheet" href="/static/font/font.css">
+<link rel="stylesheet" href="/static/base.css">
+<link rel="stylesheet" href="/static/app.css">
+<script src="/static/common.js" defer></script>
+<script src="/static/app.js" defer></script>
+</head>
+<body class="studio">
+<header class="bar">
+  <a class="brand" href="/"><img src="/static/icon.svg" alt="">让图动起来</a>
+  <nav class="tabs" aria-label="页面"><a href="/" aria-current="page">创作</a><a href="/board">画布</a><a href="/admin" data-admin hidden>管理</a></nav>
+  <p id="today"></p>
+  <span id="me"></span>
+  <button type="button" class="quiet" id="logout">退出</button>
+</header>
+
+<main class="desk">
+  <p class="notice" id="offline" role="status" hidden></p>
+
+  <form id="composer" class="make" novalidate aria-labelledby="make-title">
+    <div class="top"><h2 id="make-title">做一条</h2><div class="long" id="lengths"></div></div>
+    <div class="photo" id="photo">
+      <button type="button" class="slot" id="slot">
+        <span class="shot" id="shot"></span>
+        <span class="put"><svg class="icon" aria-hidden="true"><use href="/static/icons.svg#image"/></svg><strong>放一张图</strong><span>点这里选，或者拖进来、直接粘贴</span></span>
+        <span class="swap">换一张</span>
+      </button>
+      <button type="button" class="drop" id="drop" aria-label="不用这张图" title="不用这张图" hidden><svg class="icon" aria-hidden="true"><use href="/static/icons.svg#x"/></svg></button>
+    </div>
+    <input type="file" id="file" accept="image/jpeg,image/png,image/webp" tabindex="-1" aria-label="选择图片" hidden>
+    <p class="fact" id="crop" aria-live="polite">支持 JPG、PNG、WebP，横图、竖图、方图都行</p>
+    <div class="refs" id="refs" role="group" aria-label="参考图">
+      <div class="row" id="ref-row"></div>
+      <button type="button" class="more-refs" id="ref-add"><svg class="icon" aria-hidden="true"><use href="/static/icons.svg#image"/></svg><span><strong>加参考图</strong><span>人物三视图、衣服、道具，转身也不走样</span></span></button>
+      <p class="fact" id="ref-note" aria-live="polite" hidden></p>
+    </div>
+    <input type="file" id="ref-file" accept="image/jpeg,image/png,image/webp" multiple tabindex="-1" aria-label="选择参考图" hidden>
+
+    <div class="ask">
+      <label class="sr" for="prompt">想让它怎么动</label>
+      <textarea id="prompt" rows="4" placeholder="想让它怎么动？写清动作、镜头和声音，例如：慢慢转头看向镜头，镜头轻轻推近，能听到雨声。"></textarea>
+      <div class="ideas" id="ideas" role="group" aria-label="一键填入一句要求"></div>
+    </div>
+
+    <div class="quality" id="engine-box" hidden>
+      <fieldset class="tiers engines" id="engines"><legend class="sr">用哪边生成</legend></fieldset>
+      <p class="fact" id="engine-note" aria-live="polite"></p>
+    </div>
+    <div class="quality">
+      <fieldset class="tiers" id="tiers"><legend class="sr">画质</legend></fieldset>
+      <p class="fact" id="tier-note" aria-live="polite"></p>
+    </div>
+
+    <div class="send">
+      <p class="tally" id="tally" aria-live="polite" hidden></p>
+      <p id="estimate" aria-live="polite"></p>
+      <button type="submit" class="main go" id="submit" title="快捷键 Ctrl+Enter">开始生成</button>
+      <p class="fact" id="rule">请不要用他人照片做冒充或违法的内容。</p>
+      <p class="problem" id="problem" role="alert" hidden></p>
+    </div>
+  </form>
+
+  <div class="shelf">
+    <section class="live" id="live" aria-labelledby="live-title" hidden>
+      <header class="head"><h2 id="live-title">正在做</h2><p id="live-count"></p></header>
+      <div id="run"></div>
+      <div class="queue" id="queue"></div>
+      <p class="turns" id="turns" hidden></p>
+    </section>
+
+    <section class="works" id="works" aria-labelledby="works-title" hidden>
+      <header class="head" id="works-head">
+        <h2 id="works-title">作品</h2>
+        <p id="count"></p>
+      </header>
+      <div class="wall" id="wall"></div>
+    </section>
+
+    <section class="guide" id="guide" aria-labelledby="guide-title" hidden>
+      <header class="hello" id="hello">
+        <h1 id="guide-title">放一张图，它就动起来</h1>
+        <p>写一句想让它怎么动，得到一段 5 到 10 秒、带声音的视频。做好的都会留在这里。</p>
+      </header>
+      <h2 class="more" id="more">换一张图试试</h2>
+      <div class="examples" id="examples">
+        <figure class="wide43">
+          <button type="button" data-src="/static/sample/train.jpg"><img src="/static/sample/train.jpg" alt="山谷里的红色小火车"><span class="tag">示例图片</span><span class="use">用这张图试试</span></button>
+          <figcaption>小火车冒着白烟缓缓向前开，风车慢慢转动，镜头跟着车头平移，能听到车轮声和汽笛声。</figcaption>
+        </figure>
+        <figure class="wide169">
+          <button type="button" data-src="/static/sample/dragon.jpg"><img src="/static/sample/dragon.jpg" alt="云层下飞过群山的龙"><span class="tag">示例图片</span><span class="use">用这张图试试</span></button>
+          <figcaption>巨龙扇动翅膀向远处的城堡飞去，云层慢慢流动，镜头轻轻推近，能听到风声和远处的龙吟。</figcaption>
+        </figure>
+      </div>
+      <h2 class="how">一句要求写清三样</h2>
+      <p class="how-note">点一下，就加到左边的要求里。</p>
+      <div class="parts" id="parts"></div>
+    </section>
+
+    <footer>视频由 AI 生成，使用 MiniMax H3 模型。每条 5 到 10 秒，带声音。</footer>
+  </div>
+</main>
+
+<dialog class="view" id="view" aria-label="看作品" tabindex="-1">
+  <div class="stage">
+    <img class="spill" id="spill" alt="">
+    <div class="mat" id="mat"></div>
+    <button type="button" class="step prev" id="prev" aria-label="上一条" title="上一条（左键）"><svg class="icon" aria-hidden="true"><use href="/static/icons.svg#left"/></svg></button>
+    <button type="button" class="step next" id="next" aria-label="下一条" title="下一条（右键）"><svg class="icon" aria-hidden="true"><use href="/static/icons.svg#right"/></svg></button>
+  </div>
+  <div class="about">
+    <header><p id="place"></p><button type="button" class="shut" id="shut" aria-label="关闭" title="关闭（Esc）"><svg class="icon" aria-hidden="true"><use href="/static/icons.svg#x"/></svg></button></header>
+    <div class="side" id="side"></div>
+    <div class="near" id="near" role="group" aria-label="前后几条作品"></div>
+    <p class="keys">左右键换一条，空格播放或暂停，Esc 关闭</p>
+  </div>
+</dialog>
+
+<div class="dropzone" id="dropzone" hidden><p data-to="photo">松开就用这张图</p><p data-to="refs">放这边当参考图</p></div>
+<noscript><p class="notice">这个页面需要打开 JavaScript 才能用。</p></noscript>
+</body>
+</html>

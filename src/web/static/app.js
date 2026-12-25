@@ -1,0 +1,809 @@
+"use strict";
+// 创作页。公共函数在 common.js。左边是要求，右边是进行中和做好的，点开一条进入大图查看。
+let picked = null;          // {url, ratio, file} 或 {url, ratio, from}
+let refs = [];              // 参考图 [{url, blob}]，顺序就是编号
+let opened = "";            // 大图里正在看哪条
+let wanted = decodeURIComponent(location.hash.slice(1));    // 地址里带来的作品编号，第一次拿到数据后处理
+let misses = 0;
+let busy = false;
+let timer = 0;
+let watching = "";          // 上次还在做的那条，用来在标签页标题上提示结果
+let chosen = false;         // 用户自己选过画质，之后就不再替他选
+let eased = false;          // 因为人多，替他选过一次快速
+let doing = null;           // 上次还没做完的编号，用来认出刚做好的
+const fresh = new Set();    // 这次打开网页后做好、还没点开看过的
+
+const IDEAS = [
+  ["转头看镜头", "慢慢转过头看向镜头，镜头轻轻推近，能听到窗外的雨声。"],
+  ["起风了", "一阵风吹过来，头发和衣角轻轻飘动，镜头慢慢环绕，能听到风声。"],
+  ["镜头拉远", "主体保持不动，镜头缓缓拉远，露出周围的环境，能听到远处的鸟叫。"],
+  ["商品转一圈", "产品在桌面上缓缓转动，一束光从左边扫过，背景安静，只有轻柔的音乐。"],
+];
+
+const PARTS = [
+  ["动作", "谁在动，怎么动", ["慢慢转过头，露出微笑", "头发和衣角被风轻轻吹起", "水面泛起波纹，倒影晃动", "抬起手，朝镜头挥一挥"]],
+  ["镜头", "画面怎么移动", ["镜头轻轻推近", "镜头缓缓拉远，露出周围", "镜头慢慢环绕一圈", "镜头固定不动"]],
+  ["声音", "想听到什么", ["能听到窗外的雨声", "能听到风声和远处的鸟叫", "轻柔的钢琴声", "热闹的街道声，没有人说话"]],
+];
+
+const narrow = () => matchMedia("(max-width: 960px)").matches;
+const glide = (node) => node.scrollIntoView({ block: "start", behavior: calmly() ? "auto" : "smooth" });
+
+function say(text) {
+  $("problem").textContent = text || "";
+  $("problem").hidden = !text;
+  $("rule").hidden = !!text;
+  if (text && narrow()) $("problem").scrollIntoView({ block: "center" });
+}
+
+// ---------- 轮询 ----------
+
+async function poll() {
+  clearTimeout(timer);
+  try {
+    const reply = await fetch("/api/state", { signal: AbortSignal.timeout(15000) });
+    if (reply.status === 401) return location.replace("/login");
+    if (!reply.ok) throw new Error(reply.status);
+    state = await reply.json();
+    stateAt = performance.now();
+    misses = 0;
+  } catch {
+    misses++;
+  }
+  render();
+  const working = state && state.jobs.some(active);
+  clearTimeout(timer);
+  timer = setTimeout(poll, document.hidden ? (working ? 8000 : 30000) : 2500);
+}
+
+// ---------- 放图 ----------
+
+async function choose(file) {
+  say("");
+  if (!file) return false;
+  if (!TYPES.includes(file.type)) return say("这种文件用不了，请换成 JPG、PNG 或 WebP 图片。");
+  const url = URL.createObjectURL(file);
+  try {
+    const img = await loadImage(url);
+    if (Math.min(img.naturalWidth, img.naturalHeight) < 128) throw new Error("图片太小了，短边至少 128 像素。");
+    setPicked({ url, ratio: img.naturalWidth / img.naturalHeight, file: await slim(file, img) });
+    if (!$("prompt").value) $("prompt").focus();
+    return true;
+  } catch (e) {
+    URL.revokeObjectURL(url);
+    say(e instanceof Error && e.message ? e.message : "这张图打不开，请换一张。");
+  }
+  return false;
+}
+
+function setPicked(next) {
+  if (picked && picked.url.startsWith("blob:")) URL.revokeObjectURL(picked.url);
+  picked = next;
+  $("photo").classList.toggle("has", !!next);
+  $("drop").hidden = !next;
+  $("file").value = "";
+  if (next) {
+    const box = el("span", { className: "fit" }, el("img", { src: next.url, alt: "你选的图片" }), el("span", { className: "keep" }));
+    box.style.setProperty("--ratio", next.ratio);
+    $("shot").replaceChildren(box);
+  } else {
+    $("shot").replaceChildren();
+  }
+  drawCrop();
+  drawEstimate();
+}
+
+function drawCrop() {
+  const shape = picked && shapeFor(picked.ratio);
+  if (!shape) {
+    $("crop").textContent = "支持 JPG、PNG、WebP，横图、竖图、方图都行";
+    return;
+  }
+  const keep = $("shot").querySelector(".keep");
+  const want = shape.width / shape.height;
+  const cutX = Math.max(0, (1 - want / picked.ratio) / 2);
+  const cutY = Math.max(0, (1 - picked.ratio / want) / 2);
+  keep.style.setProperty("--cut-x", `${cutX * 100}%`);
+  keep.style.setProperty("--cut-y", `${cutY * 100}%`);
+  const kind = want > 1.05 ? "横屏" : want < 0.95 ? "竖屏" : "方形";
+  const text = `做成${kind}视频，${shape.width}×${shape.height}${Math.max(cutX, cutY) > 0.01 ? "，变暗的边会被裁掉" : "，整张都用上"}`;
+  if ($("crop").textContent !== text) $("crop").textContent = text;
+}
+
+// ---------- 参考图 ----------
+
+const refMax = () => state?.limits.refs || 8;
+
+async function addRefs(files) {
+  say("");
+  let trouble = "";
+  for (const file of files) {
+    if (refs.length >= refMax()) { trouble = `参考图最多 ${refMax()} 张，多出来的没放进来。`; break; }
+    if (!TYPES.includes(file.type)) { trouble = "有的文件用不了，参考图要 JPG、PNG 或 WebP。"; continue; }
+    const url = URL.createObjectURL(file);
+    try {
+      const img = await loadImage(url);
+      if (Math.min(img.naturalWidth, img.naturalHeight) < 128) throw new Error("有张参考图太小了，短边至少 128 像素。");
+      const blob = await slim(file, img, 1536);
+      if (refs.length < refMax()) refs.push({ url, blob });
+    } catch (e) {
+      URL.revokeObjectURL(url);
+      trouble = e instanceof Error && e.message ? e.message : "有张参考图打不开，请换一张。";
+    }
+  }
+  $("ref-file").value = "";
+  drawRefs();
+  if (trouble) say(trouble);
+}
+
+function setRefs(blobs) {
+  refs.forEach((r) => URL.revokeObjectURL(r.url));
+  refs = blobs.map((blob) => ({ blob, url: URL.createObjectURL(blob) }));
+  drawRefs();
+}
+
+function drawRefs() {
+  $("refs").classList.toggle("has", !!refs.length);
+  $("ref-row").replaceChildren(...refs.map((r, i) => {
+    const name = `参考图${i + 1}`;
+    const off = el("button", { type: "button", ariaLabel: `去掉${name}`, title: `去掉${name}` }, icon("x"));
+    off.addEventListener("click", () => {
+      URL.revokeObjectURL(r.url);
+      refs = refs.filter((x) => x !== r);
+      drawRefs();
+      ($("ref-row").children[Math.min(i, refs.length - 1)]?.querySelector("button") || $("ref-add")).focus();
+    });
+    return el("div", { className: "ref" }, el("img", { src: r.url, alt: name }), el("b", { textContent: i + 1 }), off);
+  }));
+  $("ref-add").disabled = refs.length >= refMax();
+  $("ref-add").title = refs.length ? "再加参考图" : "";
+  $("ref-note").hidden = !refs.length;
+  $("ref-note").textContent = refs.length ? `${refs.length}/${refMax()} 张。要求里可以写「参考图1」来指定哪张` : "";
+  drawEstimate();
+}
+
+// ---------- 写要求 ----------
+
+function put(text) {        // 走输入法那条路，填错了可以 Ctrl+Z 找回原来写的
+  const box = $("prompt");
+  box.focus({ preventScroll: true });
+  box.select();
+  if (!document.execCommand("insertText", false, text)) box.value = text;
+  tally(box, $("tally"));
+}
+
+function addPart(text) {
+  const now = $("prompt").value.trim();
+  if (now.includes(text)) return $("prompt").focus();
+  put(now ? `${now.replace(/[，。,.；;、\s]+$/, "")}，${text}。` : `${text}。`);
+}
+
+// ---------- 画质和预计时间 ----------
+
+function useTier(id) {
+  chosen = true;
+  tier = id;
+  drawEstimate();
+  drawCrop();
+}
+
+function ease() {           // 人多时先选快速，只替用户选一次；人少了也不跳回去
+  if (chosen || eased || busy || state.queue.suggest !== "fast" || !state.tiers.some((t) => t.id === "fast")) return;
+  eased = tier !== "fast";
+  tier = "fast";
+}
+
+function tierNote(t) {
+  if (eased && !chosen && t.id === "fast") return `${state.queue.suggest ? "现在" : "刚才"}人多，先选了${t.label}，可以改。画面会小一些`;
+  return `${t.label}：${t.note}${t.preview ? "（预览）" : ""}`;
+}
+
+function drawTiers() {
+  const box = $("tiers");
+  if (!state.tiers.some((t) => t.id === tier)) tier = state.tiers[0].id;
+  const key = state.tiers.map((t) => t.id).join();
+  if (box.dataset.ids !== key) {
+    box.dataset.ids = key;
+    box.querySelectorAll(".tier").forEach((n) => n.remove());
+    box.append(...tierRows(useTier));
+  }
+  box.querySelectorAll("input").forEach((r) => { r.checked = r.value === tier; });
+  state.tiers.forEach((t, i) => {
+    box.querySelectorAll("time")[i].textContent = `约 ${span(timeFor(picked ? picked.ratio : 16 / 9, t.id, secs, refs.length))}`;
+    if (t.id === tier && $("tier-note").textContent !== tierNote(t)) $("tier-note").textContent = tierNote(t);
+  });
+  const long = $("lengths");
+  secs = canDo(secs);
+  if (long.dataset.ids !== lengths().join()) {
+    long.dataset.ids = lengths().join();
+    long.replaceChildren(lengthRow(drawEstimate));
+  }
+  long.querySelectorAll("input").forEach((r) => { r.checked = +r.value === secs; });
+}
+
+const goText = () => (state?.queue.hold ? "先排队" : "开始生成");
+
+function drawEngines() {
+  const box = $("engine-box");
+  if (!box) return;
+  syncEngine();
+  const list = channelList();
+  box.hidden = !list.length;
+  if (!list.length) return;
+  const field = $("engines");
+  const key = list.map((c) => `${c.id}:${c.name}`).join();
+  if (field.dataset.ids !== key) {
+    field.dataset.ids = key;
+    field.replaceChildren(el("legend", { className: "sr", textContent: "用哪边生成" }), ...engineOptions(drawEstimate));
+  }
+  field.querySelectorAll("input").forEach((r) => { r.checked = r.value === engine; });
+  const note = engine ? "这条交给外面的接口。画质仍决定发给它的画面大小。" : "用这边的显卡生成。";
+  if ($("engine-note").textContent !== note) $("engine-note").textContent = note;
+}
+
+function drawEstimate() {
+  if (!state) return;
+  drawEngines();
+  drawTiers();
+  const { wait_s: wait, count, people, cold_s: cold, boot, hold } = state.queue;
+  if (engine) {
+    const total = Math.max(0, left(wait)) + apiSeconds();
+    if (!busy) $("submit").textContent = "开始生成";
+    const notes = lengthNote() ? [lengthNote()] : [];
+    if (count || wait) notes.push(`${count ? `前面 ${count} 条，` : ""}先等约 ${span(Math.max(1, left(wait)))}`);
+    if (!notes.length) notes.push("交给外面的接口");
+    $("estimate").replaceChildren(`${notes.join("，")}。预计 `, el("b", { textContent: span(total) }), " 后做好");
+    return;
+  }
+  if (!busy) $("submit").textContent = goText();
+  if (hold) return $("estimate").replaceChildren(`${holdNote()}${lengthNote() && `，${lengthNote()}`}。`);
+  const total = Math.max(0, left(wait)) + timeFor(picked ? picked.ratio : 16 / 9, tier, secs, refs.length) + cold;
+  const notes = lengthNote() ? [lengthNote()] : [];
+  // 前面 0 条也可能要等，手上正做的那条不一定算在条数里
+  if (count || wait) notes.push(`${count ? `前面 ${count} 条，` : ""}先等约 ${span(Math.max(1, left(wait)))}`);
+  if (cold) notes.push(boot ? `显卡要先开机，约多等 ${span(cold)}` : `含加载模型约 ${span(cold)}`);
+  if (!notes.length) notes.push(people ? "马上就能轮到" : picked ? "现在没人排队" : "按横图估算，方图更快");
+  $("estimate").replaceChildren(`${notes.join("，")}。预计 `, el("b", { textContent: span(total) }), " 后做好");
+}
+
+// ---------- 对一条作品能做的事 ----------
+
+function button(text, action, { main, name, oops, ask } = {}) {
+  const node = el("button", { type: "button", className: main ? "main" : "calm" }, ...(name ? [icon(name)] : []), text);
+  node.addEventListener("click", async () => {
+    if (ask && !sure(node, ask)) return;
+    node.disabled = true;
+    if (oops) oops.textContent = "";
+    try { await action(); } catch (e) { if (oops) oops.textContent = e.message; else say(e.message); }
+    node.disabled = false;
+  });
+  return node;
+}
+
+function reveal(id) {       // 让刚排上的那条进到视线里
+  const node = document.querySelector(`#run [data-id="${CSS.escape(id)}"], #queue [data-id="${CSS.escape(id)}"]`);
+  if (!node) return;
+  if (narrow()) glide($("live"));
+  else scrollTo({ top: 0, behavior: calmly() ? "auto" : "smooth" });
+  node.classList.add("flash");
+  node.addEventListener("animationend", () => node.classList.remove("flash"), { once: true });
+}
+
+async function again(job) {
+  const form = new FormData();
+  form.append("from_job", job.id);
+  form.append("prompt", job.prompt);
+  form.append("tier", state.tiers.some((t) => t.id === job.tier) ? job.tier : state.tiers[0].id);
+  form.append("seconds", canDo(job.seconds));
+  if (job.channel && channelList().some((c) => c.id === job.channel)) form.append("channel", job.channel);
+  else appendEngine(form);
+  for (const blob of await refsOf(job)) form.append("ref", blob, "ref");
+  const made = await send("/api/jobs", form);
+  $("view").close();
+  await poll();
+  reveal(made.id);
+}
+
+async function erase(job) {
+  const all = works(), i = all.findIndex((j) => j.id === job.id), next = all[i + 1] || all[i - 1];
+  await send(`/api/jobs/${job.id}/delete`);
+  if (picked?.from === job.id) setPicked(null);
+  if (opened === job.id) next ? look(next.id) : $("view").close();
+  await poll();
+}
+
+async function revise(job, text = job.prompt) {
+  const url = media(job, "image");
+  let img;
+  try { img = await loadImage(url); } catch { throw new Error("原来的图片已经不在了，请重新上传。"); }
+  const old = await refsOf(job);
+  chosen = true;            // 照原来那条的画质来
+  tier = job.tier;
+  secs = canDo(job.seconds);
+  say("");
+  setPicked({ url, ratio: img.naturalWidth / img.naturalHeight, from: job.id });
+  setRefs(old);
+  $("view").close();
+  if (narrow()) glide($("composer"));
+  put(text);
+}
+
+const madeAt = (job) => day(job.created * 1000);
+const works = () => state.jobs.filter((j) => !active(j));
+
+// 按编号和状态复用已有的节点：没变的不动，正在播放的预览和焦点就不会被轮询打断
+function sync(box, jobs, make) {
+  const keyOf = (j) => `${j.id} ${j.status} ${j.video}`;
+  const keep = new Set(jobs.map(keyOf));
+  const had = box.contains(document.activeElement) && document.activeElement.closest("[data-id]")?.dataset.id;
+  const old = new Map();
+  for (const node of [...box.querySelectorAll(":scope > [data-key]")]) {
+    if (keep.has(node.dataset.key)) old.set(node.dataset.key, node);
+    else node.remove();
+  }
+  let at = box.firstElementChild;
+  for (const job of jobs) {
+    const node = old.get(keyOf(job)) || make(job);
+    node.dataset.key = keyOf(job);
+    node.dataset.id = job.id;
+    if (node === at) at = at.nextElementSibling;
+    else box.insertBefore(node, at);
+  }
+  if (had && !box.contains(document.activeElement)) box.querySelector(`[data-id="${CSS.escape(had)}"] button`)?.focus({ preventScroll: true });
+}
+
+// ---------- 正在做和排队 ----------
+
+const stalled = (job) => misses > 1 || (!state.online && !job.hold);
+
+function drawLive() {
+  const running = state.jobs.filter((j) => j.status === "running");
+  const queued = state.jobs.filter((j) => j.status === "queued").sort((a, b) => a.ahead - b.ahead);
+  $("live").hidden = !running.length && !queued.length;
+  $("live-title").textContent = running.length ? "正在做" : "排队中";
+  $("live-count").textContent = running.length ? (queued.length ? `${queued.every((j) => j.mine) ? "你" : "后面"}还有 ${queued.length} 条在排队` : "") : `${queued.length} 条`;
+  $("turns").hidden = !queued.length;
+  const turns = "大家一人一条轮着来" + (queued.some((j) => !j.hold) ? "，有人加入时时间会变。" : "。");
+  if ($("turns").textContent !== turns) $("turns").textContent = turns;
+  sync($("run"), running, buildRun);
+  sync($("queue"), queued, buildWait);
+  running.forEach((job, i) => drawRun($("run").children[i], job));
+  queued.forEach((job, i) => drawWait($("queue").children[i], job));
+}
+
+const spec = (job) => `${job.mine ? "" : `${job.owner}，`}${job.channel_name ? `${job.channel_name}，` : ""}${job.tier_label} ${job.width}×${job.height}，${job.seconds} 秒${job.refs ? `，参考图 ${job.refs} 张` : ""}`;
+
+function buildRun(job) {
+  const src = media(job, "frame"), oops = el("p", { className: "oops", role: "alert" });
+  const quit = button("取消制作", async () => { await send(`/api/jobs/${job.id}/cancel`); await poll(); }, { oops, ask: "确定取消？" });
+  const lit = el("div", { className: "fit lit" }, el("img", { className: "dim", src, alt: "" }),
+    el("img", { className: "color", src, alt: "" }), el("div", { className: "beam" }));
+  const node = el("article", { className: "run" }, lit,
+    el("div", { className: "tell" }, el("p", { className: "label" }), el("p", { className: "big" }), el("p", { className: "meta" }),
+      el("p", { className: "words", textContent: job.prompt }), el("div", { className: "foot" }, el("p", { className: "made", textContent: `${spec(job)}，${madeAt(job)} 提交` }), quit), oops),
+    el("div", { className: "track" }, el("div", { className: "ruler" }), el("ol", { className: "phases" })));
+  node.style.setProperty("--ratio", job.width / job.height);
+  const ruler = node.querySelector(".ruler");
+  for (const [name, value] of [["role", "progressbar"], ["aria-label", "生成进度"], ["aria-valuemin", "0"], ["aria-valuemax", "100"]]) ruler.setAttribute(name, value);
+  for (const n of [lit, ruler]) n.style.setProperty("--done", (job.step / job.steps) * 100);
+  return node;
+}
+
+function drawRun(node, job) {
+  const [label, big, meta] = [".label", ".big", ".meta"].map((s) => node.querySelector(s));
+  const wait = Math.max(1, left(job.remaining_s || 0));
+  node.querySelector(".foot button").hidden = !!job.stopping;
+  if (job.stopping && !stalled(job)) {
+    label.textContent = "不做这条了";
+    big.textContent = "正在取消";
+    meta.textContent = "显卡停下手里这一步就好，不占每天的条数";
+  } else if (stalled(job)) {
+    label.textContent = "暂时收不到进度";
+    big.textContent = "稍等";
+    meta.textContent = "恢复后会自动接着显示";
+  } else {
+    const gpu = job.phase === "waiting_gpu";
+    label.textContent = gpu ? "正在等显卡，拿到后还要约" : "还要约";
+    big.replaceChildren(...figures(wait, wait < 600));
+    meta.textContent = gpu ? "一有空位就自动开始" : `大概 ${clock(Date.now() + wait * 1000)} 做好`;
+  }
+
+  const lit = node.querySelector(".lit"), ruler = node.querySelector(".ruler");
+  const percent = Math.round((job.step / job.steps) * 100);
+  lit.classList.toggle("idle", !job.step);
+  ruler.setAttribute("aria-valuenow", percent);
+  if (node.dataset.step !== String(job.step)) {
+    node.dataset.step = job.step;
+    // 光束和帧尺匀速走向下一步该到的位置，不是一跳一跳的；换显卡重来时退回 0
+    const pace = job.step ? `${Math.min(30, Math.max(0.4, wait / (job.steps - job.step + 1)))}s` : "0s";
+    for (const n of [lit, ruler]) {
+      n.style.setProperty("--pace", pace);
+      n.style.setProperty("--done", job.step ? Math.min(100, ((job.step + 1) / job.steps) * 100) : 0);
+    }
+  }
+  const list = node.querySelector(".phases");
+  if (job.phase === "loading") list.dataset.cold = "yes";
+  const rows = [...(job.boot || job.phase === "waiting_gpu" ? [["waiting_gpu", "等显卡空出来"], ["booting", "显卡开机"]] : []),
+    list.dataset.cold || job.boot ? ["loading", "加载模型"] : ["preparing", "准备画面"],
+    ["sampling", "画出每一帧"], ["finishing", "合成画面和声音"]];
+  if (job.phase === "fetching") rows.at(-1)[1] = "取回成片";
+  const at = rows.findIndex(([k]) => k === (job.phase === "fetching" ? "finishing" : job.phase));
+  const key = `${rows.map((r) => r[1]).join()} ${at}`;
+  if (list.dataset.key !== key) {
+    list.dataset.key = key;
+    list.replaceChildren(...rows.map(([k, text], i) => {
+      const row = el("li", { className: i < at ? "past" : i === at ? "now" : "" }, ...(i < at ? [icon("check")] : []), text, ...(k === "sampling" ? [el("b")] : []));
+      if (i === at) row.setAttribute("aria-current", "step");
+      return row;
+    }));
+  }
+  list.querySelector("b").textContent = job.phase === "sampling" ? `${percent}%` : "";
+}
+
+function buildWait(job) {
+  const oops = el("p", { className: "oops", role: "alert" });
+  const quit = button("取消", async () => { await send(`/api/jobs/${job.id}/cancel`); await poll(); }, { oops });
+  quit.ariaLabel = quit.title = "取消这条";
+  return el("article", { className: "wait" },
+    el("div", { className: "pic" }, el("img", { src: media(job, "frame"), alt: "" })),
+    el("div", {}, el("strong"), el("p", { textContent: job.prompt, title: job.prompt }), el("p", { className: "meta" })),
+    quit, oops);
+}
+
+function drawWait(node, job) {
+  const turn = Math.max(0, left(job.wait_s || 0)), done = Math.max(1, left(job.remaining_s || 0));
+  const at = (seconds) => clock(Date.now() + seconds * 1000);
+  const ahead = job.ahead ? `前面还有 ${job.ahead} 条` : "";
+  const [title, note] = job.error && job.status === "queued" ? ["不会再做", job.error] : stalled(job) ? ["暂时收不到进度", "恢复后会自动接着显示"] :
+    job.hold ? [[HOLD[job.hold].short, ahead].filter(Boolean).join("，"), HOLD[job.hold].why] :
+      [ahead || (turn > 20 ? "下一条就是" : "马上开始"), `${turn > 20 ? `大约 ${at(turn)} 轮到，` : ""}${at(done)} 左右做好`];
+  node.querySelector("strong").textContent = title;
+  node.querySelector(".meta").textContent = `${note}。${spec(job)}`;
+}
+
+function figures(seconds, exact) {      // 数字大、单位小
+  return span(seconds, exact).split(/(\d+)/).filter((p) => p.trim())
+    .map((p) => (/\d/.test(p) ? p : el("small", { textContent: p.trim() })));
+}
+
+// ---------- 作品墙 ----------
+
+function drawWall() {
+  const wall = $("wall"), all = works();
+  $("count").textContent = `${all.length} 条`;
+  sync(wall, all, tile);
+  all.forEach((job, i) => {
+    const node = wall.children[i], tag = node.querySelector(".tag");
+    const mark = job.status === "failed" ? "没做成" : !job.video ? "文件已不在" : job.silent ? "没声音" : fresh.has(job.id) ? "刚做好" : "";
+    node.classList.toggle("fresh", mark === "刚做好");
+    tag.textContent = mark;
+    tag.hidden = !mark;
+  });
+  // 作品还少、最后一行空着一大块时，补上同一张图的新写法
+  const seed = all.find((j) => j.status === "done" && j.mine);
+  const spare = !!seed && all.length < 4;
+  const few = spare && all.reduce((sum, j) => sum + j.width / j.height, 0) < 2.2;
+  wall.classList.toggle("few", few);
+  const card = wall.querySelector(".retake");
+  if (card && (!spare || card.dataset.from !== seed.id)) card.remove();
+  if (spare && !wall.querySelector(".retake")) wall.append(retake(seed));
+}
+
+function retake(job) {
+  const card = el("aside", { className: "retake" }, el("h3", { textContent: "同一张图，换个动法" }), ...IDEAS.map(([name, text]) => {
+    const node = el("button", { type: "button", title: text }, el("strong", { textContent: name }), el("span", { textContent: text }));
+    node.addEventListener("click", () => revise(job, text).catch((e) => say(e.message)));
+    return node;
+  }));
+  card.dataset.from = job.id;
+  return card;
+}
+
+function tile(job) {
+  const open = el("button", { type: "button", className: "open", ariaLabel: `打开：${job.prompt.slice(0, 60)}` },
+    el("img", { src: media(job, "frame"), alt: "", loading: "lazy" }));
+  open.addEventListener("click", () => look(job.id));
+  const redo = el("button", { type: "button", ariaLabel: job.status === "failed" ? "重试" : "再来一条", title: job.status === "failed" ? "重试" : "再来一条" }, icon("again"));
+  redo.addEventListener("click", async () => {
+    if (!sure(redo, job.status === "failed" ? "确定重试？" : "确定再做一条？")) return;
+    redo.disabled = true;
+    say("");
+    try { await again(job); } catch (e) { say(e.message); }
+    redo.disabled = false;
+  });
+  const bin = el("button", { type: "button", className: "bin", ariaLabel: "删除", title: "删除" }, icon("bin"));
+  bin.addEventListener("click", async () => {
+    if (!sure(bin, "确定删除？")) return;
+    bin.disabled = true;
+    say("");
+    try { await erase(job); } catch (e) { say(e.message); }
+    bin.disabled = false;
+  });
+  const over = el("div", { className: "over" }, bin, redo);
+  const frame = el("div", { className: "frame" }, open, over, el("span", { className: "tag" }));
+  const playable = job.status === "done" && job.video;
+  const node = el("article", { className: `tile${playable ? "" : " pale"}${job.status === "failed" ? " failed" : ""}` }, frame,
+    el("div", { className: "cap" }, el("p", { textContent: job.prompt, title: job.prompt }),
+      el("p", job.status === "failed" ? { textContent: job.error || "没做成", title: job.error || "" } :
+        { textContent: `${job.mine ? "" : `${job.owner}，`}${madeAt(job)}，${job.tier_label} ${job.seconds} 秒` })));
+  node.style.setProperty("--ratio", job.width / job.height);
+  if (playable) {
+    const ruler = el("div", { className: "ruler" });
+    over.append(el("a", { href: media(job, "video") + "?download=1", download: job.filename, ariaLabel: "下载", title: "下载" }, icon("down")), ruler);
+    previewOnHover(frame, open, media(job, "video"));
+    frame.addEventListener("timeupdate", (e) => ruler.style.setProperty("--done", (e.target.currentTime / (e.target.duration || 5)) * 100), true);
+    frame.addEventListener("pointerleave", () => ruler.style.setProperty("--done", 0));
+  }
+  return node;
+}
+
+// ---------- 大图查看 ----------
+
+function look(id) {
+  opened = id;
+  fresh.delete(id);
+  history.replaceState(null, "", `#${id}`);
+  if (!$("view").open) $("view").showModal();
+  $("view").focus();
+  drawView();
+}
+
+function turn(by) {
+  const all = works(), next = all[all.findIndex((j) => j.id === opened) + by];
+  if (next) look(next.id);
+}
+
+function drawView() {
+  if (!$("view").open) return;
+  const all = works(), i = all.findIndex((j) => j.id === opened), job = all[i];
+  if (!job) return $("view").close();
+  $("place").textContent = `第 ${i + 1} 条，共 ${all.length} 条`;
+  $("prev").disabled = i === 0;
+  $("next").disabled = i === all.length - 1;
+  // 只有换了作品或状态变了才重建，否则正在播放的视频会被打断
+  const key = `${job.id} ${job.status} ${job.video}`;
+  if ($("mat").dataset.key === key) return;
+  $("mat").dataset.key = key;
+  buildView(job);
+  const from = Math.max(0, Math.min(i - 2, all.length - 6));
+  $("near").replaceChildren(...(all.length < 2 ? [] : all.slice(from, from + 6)).map((j) => {
+    const node = el("button", { type: "button", ariaLabel: `看：${j.prompt.slice(0, 40)}`, title: j.prompt, className: j.status === "done" && j.video ? "" : "pale" }, el("img", { src: media(j, "frame"), alt: "" }));
+    if (j === job) node.setAttribute("aria-current", "true");
+    node.addEventListener("click", () => look(j.id));
+    return node;
+  }));
+}
+
+function buildView(job) {
+  const frame = media(job, "frame"), failed = job.status === "failed", playable = job.status === "done" && job.video;
+  const oops = el("p", { className: "oops", role: "alert" });
+  const words = el("p", { className: job.prompt.length < 90 && playable ? "words title" : "words", textContent: job.prompt });
+  const show = playable ? player(media(job, "video"), frame, { silent: job.silent }) : el("div", {}, el("img", { className: "dim", src: frame, alt: "" }));
+  show.classList.add("fit");
+  show.style.setProperty("--ratio", job.width / job.height);
+  $("spill").src = frame;
+  $("mat").replaceChildren(show);
+
+  const facts = [["画质", job.tier_label], ["时长", `${job.seconds} 秒`], ["尺寸", `${job.width}×${job.height}`], ["用时", job.took_s && span(job.took_s, true)],
+    ["提交", madeAt(job)], ["谁做的", !job.mine && job.owner]].filter(([, v]) => v);
+  if (job.refs) facts.splice(3, 0, ["参考图", el("span", { className: "used" }, ...Array.from({ length: job.refs }, (_, i) =>
+    el("img", { src: media(job, `ref/${i + 1}`), alt: `参考图${i + 1}`, title: `参考图${i + 1}` })))]);
+  const acts = el("div", { className: "acts" });
+  if (playable) acts.append(el("a", { className: "main", href: media(job, "video") + "?download=1", download: job.filename }, icon("down"), "下载视频"));
+  acts.append(button(failed ? "重试" : "再来一条", () => again(job), { main: failed, name: "again", oops, ask: failed ? "" : "确定再做一条？" }),
+    button("改一改", () => revise(job), { name: "edit", oops }), button("删除", () => erase(job), { name: "bin", oops, ask: "删了找不回来，确定删除？" }));
+  acts.lastChild.className = "quiet";
+  if (failed) oops.textContent = job.error || "";
+  else if (playable && job.silent) oops.textContent = "这条几乎没有声音，可以再来一条。";
+  $("side").replaceChildren(...(playable ? [] : [el("h2", { textContent: failed ? "这条没做成" : "视频文件已经不在了" })]), ...(failed ? [oops] : []), words,
+    el("dl", {}, ...facts.flatMap(([k, v]) => [el("dt", { textContent: k }), el("dd", {}, v)])), ...(failed ? [] : [oops]), acts);
+}
+
+$("view").addEventListener("close", () => {
+  const node = opened && $("wall").querySelector(`[data-id="${CSS.escape(opened)}"] .open`);
+  opened = "";
+  delete $("mat").dataset.key;
+  $("mat").replaceChildren();         // 停掉声音
+  history.replaceState(null, "", location.pathname);
+  node?.focus({ preventScroll: true });
+  node?.scrollIntoView({ block: "nearest" });
+  if (state) render();
+});
+$("shut").addEventListener("click", () => $("view").close());
+$("prev").addEventListener("click", () => turn(-1));
+$("next").addEventListener("click", () => turn(1));
+
+function follow() {         // 地址里的 #作品编号
+  const id = wanted;
+  wanted = "";
+  const job = state.jobs.find((j) => j.id === id);
+  if (!job) return;
+  if (active(job)) reveal(id);
+  else look(id);
+}
+addEventListener("hashchange", () => {
+  wanted = decodeURIComponent(location.hash.slice(1));
+  if (state && wanted && wanted !== opened) follow();
+});
+
+// ---------- 整页 ----------
+
+function render() {
+  const off = $("offline");
+  const lost = misses > 1;
+  off.hidden = !(lost || (state && (!state.online || gpuNote())));
+  off.textContent = lost ? "连不上服务，正在自动重连，请检查一下网络。" : state?.online ? gpuNote() :
+    `${state?.offline_reason || "生成服务还没准备好，暂时不能提交。"}做好的作品可以照常看。`;
+  if (!state) return;
+  syncEngine();
+  $("me").textContent = state.me.name;
+  drawGpu(poll, say);
+  const { used, limit } = state.today;
+  $("today").textContent = limit === null ? `今天做了 ${used} 条` : `今天还能做 ${Math.max(0, limit - used)} 条`;
+  tally($("prompt"), $("tally"));
+  if (!busy) $("submit").disabled = lost || (!state.online && !engine);
+
+  for (const job of state.jobs) if (doing?.has(job.id) && job.status === "done") fresh.add(job.id);
+  doing = new Set(state.jobs.filter(active).map((j) => j.id));
+
+  ease();
+  drawEstimate();
+  drawCrop();
+  drawLive();
+  drawWall();
+  drawView();
+  const all = works(), empty = !state.jobs.length;
+  $("works").hidden = !all.length;
+  $("guide").hidden = all.length > 3;
+  $("hello").hidden = !empty;
+  $("more").hidden = empty;
+  if (wanted) follow();
+
+  const running = state.jobs.find((j) => j.mine && j.status === "running") || state.jobs.find((j) => j.mine && active(j));
+  const ended = watching && !running && state.jobs.find((j) => j.id === watching);
+  if (running) {
+    watching = running.id;
+    document.title = running.status === "queued" ? "排队中" : running.step ? `${Math.round((running.step / running.steps) * 100)}% 生成中` : "准备中";
+  } else if (ended) {
+    document.title = ended.status === "done" ? "做好了 - 让图动起来" : "没做成 - 让图动起来";
+    if (!document.hidden) watching = "";
+  } else {
+    document.title = "让图动起来";
+  }
+}
+
+$("composer").addEventListener("submit", async (event) => {
+  event.preventDefault();
+  if (busy || !state || $("submit").disabled) return;
+  say("");
+  const prompt = $("prompt").value.trim();
+  if (!picked) { say("请先放一张图。"); return $("slot").focus(); }
+  if (!prompt) { say("请写一句想让它怎么动。"); return $("prompt").focus(); }
+  if (!tally($("prompt"), $("tally"))) return $("prompt").focus();
+  const form = new FormData();
+  if (picked.from) form.append("from_job", picked.from);
+  else form.append("image", picked.file, "image");
+  form.append("prompt", prompt);
+  form.append("tier", tier);
+  form.append("seconds", secs);
+  appendEngine(form);
+  for (const r of refs) form.append("ref", r.blob, "ref");
+  const go = $("submit");
+  busy = go.disabled = true;
+  go.textContent = "正在提交";
+  try {
+    const made = await send("/api/jobs", form, (part) => {
+      go.textContent = part < 1 ? `上传 ${Math.round(part * 100)}%` : "正在提交";
+    });
+    await poll();
+    reveal(made.id);
+  } catch (e) {
+    say(e.message);
+  }
+  busy = go.disabled = false;
+  go.textContent = goText();
+});
+
+$("tiers").addEventListener("click", (e) => {       // 点了本来就选着的那档，也算自己选过
+  if (e.target.closest(".tier")) chosen = true;
+});
+$("prompt").addEventListener("input", () => tally($("prompt"), $("tally")));
+$("slot").addEventListener("click", () => $("file").click());
+$("drop").addEventListener("click", () => { setPicked(null); $("slot").focus(); });
+$("file").addEventListener("change", () => choose($("file").files[0]));
+$("ref-add").addEventListener("click", () => $("ref-file").click());
+$("ref-file").addEventListener("change", () => addRefs([...$("ref-file").files]));
+
+$("ideas").append(...IDEAS.map(([name, text]) => {
+  const node = el("button", { type: "button", title: text, textContent: name });
+  node.addEventListener("click", () => put(text));
+  return node;
+}));
+$("parts").append(...PARTS.map(([name, note, lines]) => el("div", { className: "part" }, el("h3", { textContent: name }), el("p", { textContent: note }),
+  ...lines.map((text) => {
+    const node = el("button", { type: "button", textContent: text });
+    node.addEventListener("click", () => addPart(text));
+    return node;
+  }))));
+$("examples").addEventListener("click", async (event) => {
+  const node = event.target.closest("[data-src]");
+  if (!node) return;
+  try {
+    const reply = await fetch(node.dataset.src);
+    if (!reply.ok) throw new Error();
+    if (!await choose(await reply.blob())) return;
+  } catch { return say("示例图片没取到，请再点一次。"); }
+  if (narrow()) glide($("composer"));
+  put(node.nextElementSibling.textContent);
+});
+
+let depth = 0;      // dragenter/leave 会在子元素上反复触发，用计数判断是否真的离开
+const dragging = (e) => e.dataTransfer && [...e.dataTransfer.types].includes("Files");
+const hover = (n) => { depth = Math.max(0, n); $("dropzone").hidden = !depth; };
+// 已经有图了，拖进来就分两边：左边换掉这张，右边当参考图
+const side = (e) => (picked && e.clientX > innerWidth / 2 ? "refs" : "photo");
+async function take(files, to = "photo") {
+  $("view").close();
+  if (to === "refs") return addRefs(files);
+  if (await choose(files[0]) && files.length > 1) await addRefs(files.slice(1));
+}
+addEventListener("dragenter", (e) => {
+  if (!dragging(e)) return;
+  $("dropzone").classList.toggle("two", !!picked);
+  $("dropzone").firstElementChild.textContent = picked ? "放这边换掉第一张" : "松开就用这张图";
+  hover(depth + 1);
+});
+addEventListener("dragleave", (e) => { if (dragging(e)) hover(depth - 1); });
+addEventListener("dragover", (e) => {
+  if (!dragging(e)) return;
+  e.preventDefault();
+  $("dropzone").dataset.to = side(e);
+});
+addEventListener("drop", (e) => {
+  if (!dragging(e)) return;
+  e.preventDefault();
+  hover(0);
+  if (e.dataTransfer.files.length) take([...e.dataTransfer.files], side(e));
+});
+addEventListener("paste", (e) => {
+  const files = [...(e.clipboardData?.files || [])].filter((f) => f.type.startsWith("image/"));
+  if (!files.length) return;
+  e.preventDefault();
+  take(files, document.activeElement?.closest("#refs") ? "refs" : "photo");
+});
+
+addEventListener("keydown", (e) => {
+  const viewing = $("view").open;
+  if (!viewing && document.querySelector("dialog[open]")) return;     // 别的面板开着
+  if ((e.ctrlKey || e.metaKey) && e.key === "Enter") {
+    if (viewing) return;
+    e.preventDefault();
+    return $("composer").requestSubmit();
+  }
+  if (e.ctrlKey || e.metaKey || e.altKey || !state) return;
+  const at = document.activeElement;
+  const by = { ArrowLeft: -1, ArrowRight: 1 }[e.key];
+  if (viewing) {
+    const video = $("mat").querySelector("video");
+    if (e.key === " " && at === $("view") && video) {
+      e.preventDefault();
+      return video.paused ? video.play().catch(() => {}) : video.pause();
+    }
+    if (!by || at.matches("input")) return;
+    e.preventDefault();
+    return turn(by);
+  }
+  if (!by || (at !== document.body && !at.closest(".tile"))) return;
+  const doors = [...$("wall").querySelectorAll(".open")];
+  const now = at === document.body ? -1 : doors.indexOf(at.closest(".tile").querySelector(".open"));
+  const next = now < 0 ? doors[0] : doors[now + by];
+  if (!next) return;
+  e.preventDefault();
+  next.focus();
+});
+$("logout").addEventListener("click", async () => {
+  try { await send("/api/logout"); location.replace("/login"); } catch (e) { say(e.message); }
+});
+document.addEventListener("visibilitychange", () => { if (!document.hidden) poll(); });
+setInterval(() => { if (state && !document.hidden && state.jobs.some(active)) { drawLive(); drawEstimate(); } }, 1000);
+poll();

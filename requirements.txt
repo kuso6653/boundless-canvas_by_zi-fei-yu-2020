@@ -1,0 +1,9 @@
+fastapi>=0.115
+starlette>=0.40
+uvicorn>=0.30
+python-multipart>=0.0.18
+Pillow>=10
+websocket-client>=1.7
+# 可选：检测成片有没有声音；本机模拟出片也要用（连同 numpy）
+av>=12
+numpy

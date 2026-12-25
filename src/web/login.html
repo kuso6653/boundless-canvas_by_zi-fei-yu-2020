@@ -1,0 +1,43 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="color-scheme" content="light dark">
+<title>登录 - 让图动起来</title>
+<link rel="icon" href="/static/icon.svg" type="image/svg+xml">
+<link rel="stylesheet" href="/static/font/font.css">
+<link rel="stylesheet" href="/static/base.css">
+<link rel="stylesheet" href="/static/door.css">
+<script src="/static/login.js" defer></script>
+</head>
+<body class="login">
+<main class="first">
+  <div class="stage">
+    <div class="scene" aria-hidden="true"><img src="/static/sample/dragon.jpg" alt="" width="1920" height="1080"></div>
+    <p class="brand"><img src="/static/icon.svg" alt="">让图动起来</p>
+  </div>
+  <section class="act">
+    <div class="say">
+      <h1>输入口令，接着做</h1>
+      <p>放一张图，写一句话，得到一段 5 到 10 秒、带声音的视频。</p>
+    </div>
+    <div class="do">
+      <form id="login" novalidate>
+        <label for="code">你的口令</label>
+        <div class="key">
+          <span class="peek">
+            <input id="code" name="code" type="password" autocomplete="current-password" autocapitalize="none" spellcheck="false" enterkeyhint="go" maxlength="200" autofocus required aria-describedby="problem terms">
+            <button type="button" id="show" aria-pressed="false" aria-label="显示口令">显示</button>
+          </span>
+          <button type="submit" class="main" id="enter">进去</button>
+        </div>
+        <p class="problem" id="problem" role="alert" hidden></p>
+        <p class="terms" id="terms">没有口令，就找邀请你的人要链接。</p>
+      </form>
+    </div>
+  </section>
+</main>
+<noscript><p class="notice">这个页面需要打开 JavaScript 才能用。</p></noscript>
+</body>
+</html>
