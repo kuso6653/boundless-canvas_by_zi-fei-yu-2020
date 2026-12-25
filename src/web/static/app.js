@@ -209,7 +209,7 @@ function drawTiers() {
   }
   box.querySelectorAll("input").forEach((r) => { r.checked = r.value === tier; });
   state.tiers.forEach((t, i) => {
-    box.querySelectorAll("time")[i].textContent = `约 ${span(timeFor(picked ? picked.ratio : 16 / 9, t.id, secs, refs.length))}`;
+    box.querySelectorAll("time")[i].textContent = state.use_gpu === false ? "" : `约 ${span(timeFor(picked ? picked.ratio : 16 / 9, t.id, secs, refs.length))}`;
     if (t.id === tier && $("tier-note").textContent !== tierNote(t)) $("tier-note").textContent = tierNote(t);
   });
   const long = $("lengths");
@@ -221,14 +221,14 @@ function drawTiers() {
   long.querySelectorAll("input").forEach((r) => { r.checked = +r.value === secs; });
 }
 
-const goText = () => (state?.queue.hold ? "先排队" : "开始生成");
+const goText = () => (state?.use_gpu !== false && !engine && state?.queue.hold ? "先排队" : "开始生成");
 
 function drawEngines() {
   const box = $("engine-box");
   if (!box) return;
   syncEngine();
   const list = channelList();
-  box.hidden = !list.length;
+  box.hidden = state.use_gpu === false ? list.length < 2 : !list.length;
   if (!list.length) return;
   const field = $("engines");
   const key = list.map((c) => `${c.id}:${c.name}`).join();
@@ -237,7 +237,7 @@ function drawEngines() {
     field.replaceChildren(el("legend", { className: "sr", textContent: "用哪边生成" }), ...engineOptions(drawEstimate));
   }
   field.querySelectorAll("input").forEach((r) => { r.checked = r.value === engine; });
-  const note = engine ? "这条交给外面的接口。画质仍决定发给它的画面大小。" : "用这边的显卡生成。";
+  const note = !state.use_gpu ? "提交后直接开始，不排队。" : engine ? "这条交给外面的接口，直接开始，不排队。画质仍决定画面大小。" : "用显卡生成，要排队。";
   if ($("engine-note").textContent !== note) $("engine-note").textContent = note;
 }
 
@@ -246,13 +246,11 @@ function drawEstimate() {
   drawEngines();
   drawTiers();
   const { wait_s: wait, count, people, cold_s: cold, boot, hold } = state.queue;
-  if (engine) {
-    const total = Math.max(0, left(wait)) + apiSeconds();
+  if (!state.use_gpu || engine) {
     if (!busy) $("submit").textContent = "开始生成";
     const notes = lengthNote() ? [lengthNote()] : [];
-    if (count || wait) notes.push(`${count ? `前面 ${count} 条，` : ""}先等约 ${span(Math.max(1, left(wait)))}`);
-    if (!notes.length) notes.push("交给外面的接口");
-    $("estimate").replaceChildren(`${notes.join("，")}。预计 `, el("b", { textContent: span(total) }), " 后做好");
+    notes.push("直接开始，不排队");
+    $("estimate").replaceChildren(`${notes.join("，")}。预计 `, el("b", { textContent: span(apiSeconds()) }), " 后做好");
     return;
   }
   if (!busy) $("submit").textContent = goText();
@@ -261,7 +259,7 @@ function drawEstimate() {
   const notes = lengthNote() ? [lengthNote()] : [];
   // 前面 0 条也可能要等，手上正做的那条不一定算在条数里
   if (count || wait) notes.push(`${count ? `前面 ${count} 条，` : ""}先等约 ${span(Math.max(1, left(wait)))}`);
-  if (cold) notes.push(boot ? `显卡要先开机，约多等 ${span(cold)}` : `含加载模型约 ${span(cold)}`);
+  if (cold) notes.push(state.me.admin ? (boot ? `显卡要先开机，约多等 ${span(cold)}` : `含加载模型约 ${span(cold)}`) : `还要准备一下，约多等 ${span(cold)}`);
   if (!notes.length) notes.push(people ? "马上就能轮到" : picked ? "现在没人排队" : "按横图估算，方图更快");
   $("estimate").replaceChildren(`${notes.join("，")}。预计 `, el("b", { textContent: span(total) }), " 后做好");
 }
@@ -362,7 +360,7 @@ function drawLive() {
   $("live").hidden = !running.length && !queued.length;
   $("live-title").textContent = running.length ? "正在做" : "排队中";
   $("live-count").textContent = running.length ? (queued.length ? `${queued.every((j) => j.mine) ? "你" : "后面"}还有 ${queued.length} 条在排队` : "") : `${queued.length} 条`;
-  $("turns").hidden = !queued.length;
+  $("turns").hidden = state.use_gpu === false || !queued.length;
   const turns = "大家一人一条轮着来" + (queued.some((j) => !j.hold) ? "，有人加入时时间会变。" : "。");
   if ($("turns").textContent !== turns) $("turns").textContent = turns;
   sync($("run"), running, buildRun);
@@ -396,16 +394,16 @@ function drawRun(node, job) {
   if (job.stopping && !stalled(job)) {
     label.textContent = "不做这条了";
     big.textContent = "正在取消";
-    meta.textContent = "显卡停下手里这一步就好，不占每天的条数";
+    meta.textContent = job.channel || !state.me.admin ? "停下手里这一步就好，不占每天的条数" : "显卡停下手里这一步就好，不占每天的条数";
   } else if (stalled(job)) {
     label.textContent = "暂时收不到进度";
     big.textContent = "稍等";
     meta.textContent = "恢复后会自动接着显示";
   } else {
-    const gpu = job.phase === "waiting_gpu";
-    label.textContent = gpu ? "正在等显卡，拿到后还要约" : "还要约";
+    const waiting = job.phase === "waiting_gpu";
+    label.textContent = waiting && state.me.admin ? "正在等显卡，拿到后还要约" : "还要约";
     big.replaceChildren(...figures(wait, wait < 600));
-    meta.textContent = gpu ? "一有空位就自动开始" : `大概 ${clock(Date.now() + wait * 1000)} 做好`;
+    meta.textContent = waiting && state.me.admin ? "一有空位就自动开始" : `大概 ${clock(Date.now() + wait * 1000)} 做好`;
   }
 
   const lit = node.querySelector(".lit"), ruler = node.querySelector(".ruler");
@@ -423,7 +421,7 @@ function drawRun(node, job) {
   }
   const list = node.querySelector(".phases");
   if (job.phase === "loading") list.dataset.cold = "yes";
-  const rows = [...(job.boot || job.phase === "waiting_gpu" ? [["waiting_gpu", "等显卡空出来"], ["booting", "显卡开机"]] : []),
+  const rows = [...(job.boot || job.phase === "waiting_gpu" ? [["waiting_gpu", state.me.admin ? "等显卡空出来" : "等开始"], ["booting", state.me.admin ? "显卡开机" : "正在准备"]] : []),
     list.dataset.cold || job.boot ? ["loading", "加载模型"] : ["preparing", "准备画面"],
     ["sampling", "画出每一帧"], ["finishing", "合成画面和声音"]];
   if (job.phase === "fetching") rows.at(-1)[1] = "取回成片";
@@ -455,7 +453,7 @@ function drawWait(node, job) {
   const at = (seconds) => clock(Date.now() + seconds * 1000);
   const ahead = job.ahead ? `前面还有 ${job.ahead} 条` : "";
   const [title, note] = job.error && job.status === "queued" ? ["不会再做", job.error] : stalled(job) ? ["暂时收不到进度", "恢复后会自动接着显示"] :
-    job.hold ? [[HOLD[job.hold].short, ahead].filter(Boolean).join("，"), HOLD[job.hold].why] :
+    job.hold ? [[(state.me.admin ? HOLD[job.hold].short : "等开始"), ahead].filter(Boolean).join("，"), state.me.admin ? HOLD[job.hold].why : "现在还不能开始，排上以后会自动做"] :
       [ahead || (turn > 20 ? "下一条就是" : "马上开始"), `${turn > 20 ? `大约 ${at(turn)} 轮到，` : ""}${at(done)} 左右做好`];
   node.querySelector("strong").textContent = title;
   node.querySelector(".meta").textContent = `${note}。${spec(job)}`;
@@ -631,9 +629,10 @@ addEventListener("hashchange", () => {
 function render() {
   const off = $("offline");
   const lost = misses > 1;
-  off.hidden = !(lost || (state && (!state.online || gpuNote())));
-  off.textContent = lost ? "连不上服务，正在自动重连，请检查一下网络。" : state?.online ? gpuNote() :
-    `${state?.offline_reason || "生成服务还没准备好，暂时不能提交。"}做好的作品可以照常看。`;
+  off.hidden = !(lost || (state && state.me?.admin && state.use_gpu !== false && gpuNote()) || (state && !state.online));
+  off.textContent = lost ? "连不上服务，正在自动重连，请检查一下网络。"
+    : state?.me?.admin && state.use_gpu !== false && state.online ? gpuNote()
+    : (state?.offline_reason || "现在还不能生成，请稍后再试。") + "做好的作品可以照常看。";
   if (!state) return;
   syncEngine();
   $("me").textContent = state.me.name;
@@ -641,7 +640,7 @@ function render() {
   const { used, limit } = state.today;
   $("today").textContent = limit === null ? `今天做了 ${used} 条` : `今天还能做 ${Math.max(0, limit - used)} 条`;
   tally($("prompt"), $("tally"));
-  if (!busy) $("submit").disabled = lost || (!state.online && !engine);
+  if (!busy) $("submit").disabled = lost || (state.use_gpu !== false && !engine && !state.online) || (state.use_gpu === false && !engine);
 
   for (const job of state.jobs) if (doing?.has(job.id) && job.status === "done") fresh.add(job.id);
   doing = new Set(state.jobs.filter(active).map((j) => j.id));

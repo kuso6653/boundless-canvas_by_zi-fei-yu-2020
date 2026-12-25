@@ -755,7 +755,7 @@ def test_release_when_offline_with_queue(world):
     w.backend.error = ConnectionError("x")
     until(lambda: not c.get("/api/state").json()["online"])
     s = c.get("/api/state").json()
-    assert s["offline_reason"] == post(c).json()["error"] == "今天的显卡额度用完了，明天再来。"
+    assert s["offline_reason"] == post(c).json()["error"] == "现在还不能生成，请稍后再试。"
     until(lambda: w.backend.released)
     assert job(c, b)["status"] == "queued"
     w.backend.up, w.backend.error, w.backend.hold = True, None, False

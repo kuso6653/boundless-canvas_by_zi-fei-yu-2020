@@ -482,6 +482,7 @@ function turnsNote(j) {
 
 function dockEstimate(c) {
   if (!state || !$("cost")) return;
+  syncEngine();
   if (!state.tiers.some((t) => t.id === tier)) tier = state.tiers[0].id;
   easeTier();
   const told = eased && !tierPicked && tier === "fast";
@@ -489,15 +490,15 @@ function dockEstimate(c) {
   if (told) $("eased").textContent = `${state.queue.suggest ? "现在" : "刚才"}人多，先选了快速，可以改。`;
   $("dock").querySelectorAll("fieldset.tiers:not(.engines) .tier").forEach((row, i) => {
     row.querySelector("input").checked = state.tiers[i].id === tier;
-    row.querySelector("time").textContent = `约 ${span(timeFor(ratioOf(c), state.tiers[i].id))}`;
+    row.querySelector("time").textContent = state.use_gpu === false ? "" : `约 ${span(timeFor(ratioOf(c), state.tiers[i].id))}`;
   });
   $("dock").querySelectorAll(".engines input").forEach((r) => { r.checked = r.value === engine; });
   const { wait_s: wait, count, people, cold_s: cold, boot, hold } = state.queue;
-  if (usingApi()) {
+  if (!state.use_gpu || usingApi()) {
     $("eased").hidden = true;
     if ($("go").textContent !== "生成") $("go").textContent = "生成";
-    $("go").disabled = misses > 1;
-    $("cost").replaceChildren("交给外面的接口，预计 ", el("b", { textContent: span(Math.max(0, left(wait)) + apiSeconds()) }), " 后做好。请不要用他人照片做冒充或违法的内容。");
+    $("go").disabled = misses > 1 || !engine;
+    $("cost").replaceChildren("直接开始，不排队。预计 ", el("b", { textContent: span(apiSeconds()) }), " 后做好。请不要用他人照片做冒充或违法的内容。");
     return;
   }
   const shared = copies > 1 && people;      // 和别人轮着做，后几条什么时候好说不准，只报第一条
@@ -507,7 +508,7 @@ function dockEstimate(c) {
   const share = lengthNote(copies) && `，${lengthNote(copies)}`;
   if (hold) $("cost").replaceChildren(`${holdNote()}${share}。请不要用他人照片做冒充或违法的内容。`);
   else $("cost").replaceChildren(shared ? "第一条预计 " : "预计 ", el("b", { textContent: span(total) }), " 后做好" + (shared ? "，后面的轮着来" : "") + (count ? `，前面有 ${count} 条` : "") +
-    (cold ? (boot ? `，显卡要先开机，约多等 ${span(cold)}` : "，含加载模型") : "") + share + "。请不要用他人照片做冒充或违法的内容。");
+    (cold ? (state.me?.admin ? (boot ? `，显卡要先开机，约多等 ${span(cold)}` : "，含加载模型") : "，还要准备一下") : "") + share + "。请不要用他人照片做冒充或违法的内容。");
   $("go").disabled = misses > 1 || !state.online;
 }
 

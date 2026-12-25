@@ -174,6 +174,30 @@ def _ready(data):
     return _status(data) in DONE or _status(data) == ""
 
 
+class Prefs:
+    """全站怎么出片。关掉显卡以后，只走下面配的接口，也不再排队。"""
+
+    def __init__(self, path):
+        self.path, self._lock = Path(path), threading.Lock()
+        self.use_gpu = True
+        try:
+            raw = json.loads(self.path.read_text(encoding="utf-8"))
+            if "use_gpu" in raw:
+                self.use_gpu = bool(raw["use_gpu"])
+        except (OSError, ValueError):
+            pass
+
+    def set_use_gpu(self, value):
+        with self._lock:
+            self.use_gpu = bool(value)
+            self.path.parent.mkdir(parents=True, exist_ok=True)
+            write_json(self.path, {"use_gpu": self.use_gpu})
+            try:
+                os.chmod(self.path, 0o600)
+            except OSError:
+                pass
+
+
 class Channels:
     """存在数据目录的 channels.json。密钥只在这里，给网页时打码。"""
 

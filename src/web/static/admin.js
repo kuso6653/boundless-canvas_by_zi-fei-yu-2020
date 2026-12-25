@@ -26,11 +26,16 @@ async function poll() {
 
 function render() {
   const lost = misses > 1;
-  $("offline").hidden = !(lost || (state && !state.online));
-  $("offline").textContent = lost ? "连不上服务，正在重试。" : (state?.offline_reason || "显卡还没准备好。接口开着的话，创作仍可以走接口。");
+  $("offline").hidden = !(lost || (state && state.use_gpu !== false && !state.online));
+  $("offline").textContent = lost ? "连不上服务，正在重试。" : (state?.offline_reason || "显卡还没准备好。");
   if (!state) return;
   if (!state.me.admin) return location.replace("/");
   $("me").textContent = state.me.name;
+  const gpuSwitch = $("use-gpu");
+  if (gpuSwitch && document.activeElement !== gpuSwitch) gpuSwitch.checked = state.use_gpu !== false;
+  $("mode-note").textContent = state.use_gpu === false
+    ? "现在不用显卡。创作页只走接口，不排队，也不会出现显卡。"
+    : "现在用显卡。选显卡的任务要排队；选接口的任务直接开始，不排队。显卡状态只在这个页面。";
   drawGpu(poll, say);
   drawJobs();
   if (!listed) { listed = true; loadChannels().catch((e) => say(e.message)); }
@@ -130,6 +135,11 @@ async function loadChannels() {
   box.replaceChildren(...(channels.length ? channels.map(channelCard) : [el("p", { className: "fact", textContent: "还没有外部接口。上面填一个就会出现在创作页。" })]));
 }
 
+$("use-gpu").addEventListener("change", async () => {
+  say("");
+  try { await send("/api/admin/settings", { use_gpu: $("use-gpu").checked }); await poll(); }
+  catch (e) { say(e.message); }
+});
 $("channel-new").addEventListener("submit", async (event) => {
   event.preventDefault();
   say("");

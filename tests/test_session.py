@@ -89,8 +89,8 @@ def opened(w, boss):
     until(lambda: gpu(boss)["state"] == "open")
 
 
-def reach(c, state):
-    return until(lambda: (v := gpu(c))["state"] == state and v)
+def reach(client, state):
+    return until(lambda: (v := gpu(client))["state"] == state and v)
 
 
 # ---------- 权限 ----------
@@ -102,7 +102,7 @@ def test_only_admin_can_switch(room):
         assert boss.post(f"/api/gpu/{what}", json={"hours": 1}, headers={"X-CSRF-Token": "x"}).status_code == 403
         assert boss.post(f"/api/gpu/{what}", json={"hours": 1}, headers={"Sec-Fetch-Site": "cross-site"}).status_code == 403
         assert w.client().post(f"/api/gpu/{what}", json={}, headers=t.WRITE).status_code == 401
-    assert w.backend.prepared == 0 and gpu(c) == {"state": "off"}
+    assert w.backend.prepared == 0 and gpu(c) is None
     for bad in (2, -1, 99, "3", None, True, False, [1]):
         press(boss, "start", bad, ok=400)
     assert boss.post("/api/gpu/start", content="x").status_code == 400
@@ -137,11 +137,12 @@ def test_whole_round(room):
     assert w.backend.prepared == 0                      # 提交不会自己去开显卡
 
     press(boss, "start", 6)
-    v = gpu(c)
+    assert gpu(c) is None
+    v = gpu(boss)
     assert v["state"] == "grabbing" and v["phase"] == "waiting_gpu" and v["limit_s"] == 6 * 3600 and not v["stopping"]
-    assert job(c, a)["hold"] == "grabbing" and not pushed and "note" not in v
+    assert job(c, a)["hold"] == "grabbing" and not pushed
     w.backend.grant()
-    assert reach(c, "open") == {"state": "open"}        # 开了多久只给管理员看
+    assert reach(boss, "open")["state"] == "open"
     assert gpu(boss)["on_s"] == 0
     assert pushed == [("可以玩了", "显卡开好了，排队的 2 条先开始做。玩完记得点「关闭显卡」，不关会一直扣单元。")]
     until(lambda: job(c, a)["status"] == "running")
@@ -153,7 +154,7 @@ def test_whole_round(room):
     time.sleep(0.1)
     assert gpu(boss)["state"] == "open" and gpu(boss)["on_s"] >= 9 * 3600 and w.backend.released == 0
     press(boss, "close")
-    reach(c, "off")
+    reach(boss, "off")
     assert w.backend.released == 1 and not w.backend.warm and len(pushed) == 1
     assert gpu(boss)["note"] is None and w.backend.prepared == 1
 
@@ -164,14 +165,14 @@ def test_close_while_generating(room):
     a, b = submit(c), submit(c)
     until(lambda: len(w.backend.seen) == 1)
     press(boss, "close")
-    assert gpu(c) == {"state": "closing", "busy": True}
+    assert gpu(boss)["state"] == "closing" and gpu(boss)["busy"] and gpu(c) is None
     time.sleep(0.1)
     assert w.backend.released == 0 and job(c, a)["status"] == "running"     # 做完手上那条才关
     assert job(c, b)["hold"] == "off"
     press(boss, "start", ok=409)                        # 还没关好，不能马上再抢
     w.backend.go()
     finished(c, a)
-    reach(c, "off")
+    reach(boss, "off")
     assert w.backend.released == 1 and len(w.backend.seen) == 1
     assert job(c, b)["status"] == "queued"              # 没做的留在队里
     opened(w, boss)                                     # 下次开机接着做
@@ -187,7 +188,7 @@ def test_cancel_while_grabbing(room):
     press(boss, "start")
     press(boss, "close", ok=409)
     press(boss, "cancel"), press(boss, "cancel")
-    reach(c, "off")
+    reach(boss, "off")
     assert not pushed and gpu(boss)["note"] is None and job(c, a)["status"] == "queued"
     assert w.backend.released == 1                      # 确认一遍没有显卡留着
     press(boss, "cancel"), press(boss, "close")         # 已经停了，再点也没事
@@ -206,10 +207,10 @@ def test_stopping_is_shown(room):
 
     w, boss, c, _ = room(Slow())
     press(boss, "start"), press(boss, "cancel")
-    assert gpu(c)["stopping"] is True and c.get("/api/state").json()["queue"]["hold"] == "off"
+    assert gpu(boss)["stopping"] is True and c.get("/api/state").json()["queue"]["hold"] == "off"
     press(boss, "start", ok=409)
     slow.set()
-    reach(c, "off")
+    reach(boss, "off")
 
 
 def test_cancel_just_as_gpu_arrives(room):
@@ -221,7 +222,7 @@ def test_cancel_just_as_gpu_arrives(room):
 
     w, boss, c, pushed = room(Racy())
     press(boss, "start"), press(boss, "cancel")
-    reach(c, "off")
+    reach(boss, "off")
     assert w.backend.released == 1 and not w.backend.ready and not pushed
 
 
@@ -231,10 +232,10 @@ def test_double_click_starts_once(room):
     [x.start() for x in crowd], [x.join() for x in crowd]
     assert w.backend.prepared == 1
     w.backend.grant()
-    reach(c, "open")
+    reach(boss, "open")
     press(boss, "start", ok=409), press(boss, "cancel", ok=409)
     press(boss, "close"), press(boss, "close")
-    reach(c, "off")
+    reach(boss, "off")
     assert w.backend.released == 1
 
 
@@ -244,9 +245,9 @@ def test_gives_up_at_the_limit(room):
     w, boss, c, pushed = room()
     press(boss, "start", 1)
     w.studio.session.since -= 3601
-    reach(c, "off")
+    reach(boss, "off")
     note = "抢了 1 小时没抢到显卡，已经停了。"
-    assert pushed == [("没抢到显卡", note)] and gpu(boss)["note"] == note and "note" not in gpu(c)
+    assert pushed == [("没抢到显卡", note)] and gpu(boss)["note"] == note and gpu(c) is None
     press(boss, "start", 1)
     assert gpu(boss)["note"] is None
 
@@ -259,10 +260,10 @@ def test_until_it_is_got(room):
     time.sleep(0.1)
     assert gpu(boss)["state"] == "grabbing" and not pushed      # 多久都不会自己停
     press(boss, "cancel")
-    reach(c, "off")
+    reach(boss, "off")
     press(boss, "start", 0)
     w.backend.grant()
-    reach(c, "open")
+    reach(boss, "open")
     assert [x[0] for x in pushed] == ["可以玩了"]
 
 
@@ -270,12 +271,12 @@ def test_limit_does_not_apply_once_booting(room):
     w, boss, c, _ = room()
     w.backend.phase = "booting"
     press(boss, "start", 1)
-    until(lambda: gpu(c)["phase"] == "booting")
+    until(lambda: gpu(boss)["phase"] == "booting")
     w.studio.session.since -= 9999
     time.sleep(0.1)
-    assert gpu(c)["state"] == "grabbing"
+    assert gpu(boss)["state"] == "grabbing"
     w.backend.grant()
-    reach(c, "open")
+    reach(boss, "open")
 
 
 @pytest.mark.parametrize("error, text", [(t.Told("x"), t.Told.user_message), (OSError("secret-path"), "开显卡时出错了，这次没开成，可以再抢一次。")])
@@ -283,7 +284,7 @@ def test_prepare_fails(room, error, text):
     w, boss, c, pushed = room(Gpu(broken=error))
     press(boss, "start")
     w.backend.grant()
-    reach(c, "off")
+    reach(boss, "off")
     assert gpu(boss)["note"] == text and pushed == [("显卡没开成", text)] and w.backend.released == 1
 
 
@@ -291,7 +292,7 @@ def test_gpu_taken_back_when_idle(room):
     w, boss, c, pushed = room()
     opened(w, boss)
     w.backend.ready = False
-    reach(c, "off")
+    reach(boss, "off")
     assert [p[0] for p in pushed] == ["可以玩了", "显卡没了"] and "收回" in gpu(boss)["note"]
     time.sleep(0.1)
     assert w.backend.prepared == 1                      # 不自动重抢
@@ -311,7 +312,7 @@ def test_gpu_taken_back_while_generating(room):
     until(lambda: w.backend.seen)
     w.backend.go()
     assert finished(c, a, "failed")["error"] == s.GpuLost.user_message
-    reach(c, "off")
+    reach(boss, "off")
     assert job(c, b)["status"] == "queued" and len(w.backend.seen) == 1 and pushed[-1][0] == "显卡没了"
 
 
@@ -327,12 +328,12 @@ def test_daily_limit_closes_and_says_so(room):
     w.backend.ready = False                             # 后端到上限会自己关
     until(lambda: gpu(boss)["trouble"])
     assert [p[0] for p in pushed] == ["可以玩了"]        # 没确认关掉，先不说已关
-    reach(c, "off")
+    reach(boss, "off")
     assert pushed[1:] == [("今天额度用完，显卡已关", w.backend.offline_reason)] and gpu(boss)["note"] is None
     w.backend.offline_reason = None
     opened(w, boss)                                     # 第二天照常能开，不会重复推送
     press(boss, "close")
-    reach(c, "off")
+    reach(boss, "off")
     assert [p[0] for p in pushed] == ["可以玩了", "今天额度用完，显卡已关", "可以玩了"]
 
 
@@ -354,9 +355,9 @@ def test_not_confirmed_closed(room):
     opened(w, boss)
     press(boss, "close")
     until(lambda: gpu(boss)["trouble"])
-    assert gpu(boss)["state"] == "closing" and "trouble" not in gpu(c)
+    assert gpu(boss)["state"] == "closing" and gpu(c) is None
     press(boss, "start", ok=409)
-    reach(c, "off")
+    reach(boss, "off")
     assert w.backend.released == 5 and gpu(boss)["trouble"] is False
 
 
@@ -377,7 +378,7 @@ def test_restart_goes_back_to_off(room, tmp_path):
     w.studio.stop()
     again = Gpu()
     w2, boss2, c2, _ = room(again, users=w.users)
-    assert gpu(c2)["state"] == "off" and again.prepared == 0
+    assert gpu(boss2)["state"] == "off" and again.prepared == 0
     assert job(c2, a)["status"] == "failed" and job(c2, b)["hold"] == "off"
     w.backend.go()
     opened(w2, boss2)
@@ -399,7 +400,7 @@ def test_idle_minutes_is_ignored(room):
     opened(w, boss)
     finished(c, submit(c))
     time.sleep(1.2)
-    assert gpu(c)["state"] == "open" and w.backend.released == 0 and not calls
+    assert gpu(boss)["state"] == "open" and w.backend.released == 0 and not calls
 
 
 def test_settings(tmp_path):

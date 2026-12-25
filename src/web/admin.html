@@ -29,8 +29,11 @@
   <p class="notice" id="offline" role="status" hidden></p>
 
   <section aria-labelledby="channel-title">
-    <h1 id="channel-title">视频接口</h1>
-    <p class="lead">显卡继续用。这里再加外面的出片接口：填地址和密钥，创作页和画布上就能选它。密钥只存在这台服务器上。</p>
+    <h1 id="channel-title">怎么出片</h1>
+    <label class="check"><input type="checkbox" id="use-gpu">使用显卡。关掉就只走下面的接口，提交后直接开始，不排队</label>
+    <p class="fact" id="mode-note"></p>
+    <h2>视频接口</h2>
+    <p class="lead">填地址和密钥。密钥只存在这台服务器上，普通用户看不到，也看不到显卡状态。</p>
     <form id="channel-new">
       <label>名称<input name="name" required maxlength="40" placeholder="例如：公司的视频网关"></label>
       <label>地址<input name="base_url" type="url" required placeholder="https://api.example.com" inputmode="url" autocomplete="off"></label>

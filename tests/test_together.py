@@ -40,7 +40,7 @@ def test_queue_grab_generate_end(real):
     finished(c, submit(c))
     assert r.api.assigns == 3 and pushed == ["可以玩了"]             # 抢了三次，之后两条共用一台
     press(boss, "close")
-    reach(c, "off")
+    reach(boss, "off")
     assert not r.api.live
 
 
@@ -49,7 +49,7 @@ def test_cancel_leaves_no_gpu(real):
     press(boss, "start")
     until(lambda: r.api.assigns > 1)
     press(boss, "cancel")
-    reach(c, "off")
+    reach(boss, "off")
     assert not r.api.live and not pushed
 
 
@@ -62,7 +62,7 @@ def test_reclaimed_while_generating_is_not_regrabbed(real):
     r.api.kernels.clear()
     r.api.break_next = 50
     assert finished(c, a, "failed")["error"] == s.GpuLost.user_message
-    reach(c, "off")
+    reach(boss, "off")
     assert r.api.assigns == 1 and not r.api.live                    # 没有自己再去申请
     assert job(c, b)["status"] == "queued" and pushed[-1] == "显卡没了"
 
@@ -73,7 +73,7 @@ def test_not_confirmed_closed_keeps_trying(real):
     r.api.stubborn = 7                                              # 后端一轮试 5 次，要第二轮才关掉
     press(boss, "close")
     until(lambda: gpu(boss)["trouble"])
-    reach(c, "off")
+    reach(boss, "off")
     assert not r.api.live
 
 
@@ -82,6 +82,6 @@ def test_daily_limit_closes_and_says_so(real, monkeypatch):
     opened(w, boss)
     monkeypatch.setattr(w.studio, "_probed", float("-inf"))
     r.backend.budget.add(1000)
-    assert reach(c, "off") == {"state": "off"}
+    assert reach(boss, "off")["state"] == "off" and gpu(c) is None
     assert not r.api.live and pushed == ["可以玩了", "今天额度用完，显卡已关"]
     assert press(boss, "start", ok=503)["error"] == "今天的显卡额度用完了，明天再来。"

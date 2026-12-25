@@ -610,7 +610,10 @@ class Studio:
         self.seen = {}          # 每个人最近一次来是什么时候，只在内存里
         self.eta = Eta(settings.data / "eta.json", backend)
         self.channels = channels.Channels(settings.data / "channels.json")
+        self.prefs = channels.Prefs(settings.data / "site.json")
         self.http = channels.Http()
+        self.api_lives = {}          # 走接口的任务各自一份进度，不跟显卡那条共用
+        self.api_slots = threading.Semaphore(4)
         self.online, self._probed = False, float("-inf")
         self.active_at, self._stop = time.monotonic(), False
         self._used, self._releasing = False, None       # 显卡开过没关；正在关显卡的线程
@@ -701,7 +704,10 @@ class Studio:
                 if not self.channels.usable(channel):
                     raise Fail(400, "这个接口不存在，或已经停用。")
             elif not self.online:
-                raise Fail(503, getattr(self.backend, "offline_reason", None) or "生成服务还没准备好，请稍后再提交。")
+                reason = getattr(self.backend, "offline_reason", None) or "生成服务还没准备好，请稍后再提交。"
+                if not user.admin:
+                    reason = "现在还不能生成，请稍后再试。"
+                raise Fail(503, reason)
             self._limits(user, share)
 
     def submit(self, user, prompt, tier, data=None, source=None, seconds=SECONDS, refs=(), channel=""):
@@ -719,6 +725,7 @@ class Studio:
             raise Fail(400, "不能做这个时长。")
         if len(refs) > h3core.REFS_MAX:
             raise Fail(400, f"参考图最多 {h3core.REFS_MAX} 张。")
+        channel = self._resolve_channel(channel)
         self.check_room(user, seconds // SECONDS, channel)
         with self.decoding:
             if source:
@@ -750,23 +757,68 @@ class Studio:
                     self.check_room(user, job.share, channel)   # 解码期间别人可能已经占了位置
                     self._save(job)
                     self.jobs[job.id] = job
-                    self.queue.append(job.id)
+                    if job.channel:
+                        self._arm_api(job)
+                    else:
+                        self.queue.append(job.id)
                     self.active_at = time.monotonic()
                     self.cond.notify_all()
             except BaseException:
                 for path in (self.image_path(job), self.frame_path(job), *self.ref_paths(job)):
                     path.unlink(missing_ok=True)
                 raise
-        log.info("任务 %s 已排队：%s，%s，%dx%d，%d 秒%s", job.id, user.name, tier, width, height, seconds,
-                 f"，参考图 {job.refs} 张" if job.refs else "")
+        if job.channel:
+            threading.Thread(target=self._run_api, args=(job,), daemon=True, name="h3-api").start()
+            log.info("任务 %s 直接开始：%s，接口 %s", job.id, user.name, self.channels.label(job.channel))
+        else:
+            log.info("任务 %s 已排队：%s，%s，%dx%d，%d 秒%s", job.id, user.name, tier, width, height, seconds,
+                     f"，参考图 {job.refs} 张" if job.refs else "")
         return job
 
+    def _resolve_channel(self, channel):
+        """不用显卡时，没选接口就用那一个开着的。用显卡时，空着表示走显卡。"""
+        channel = (channel or "").strip()
+        enabled = [row["id"] for row in self.channels.public()]
+        if self.prefs.use_gpu:
+            return channel
+        if channel:
+            return channel
+        if len(enabled) == 1:
+            return enabled[0]
+        if not enabled:
+            raise Fail(400, "还没有可用的视频接口，请管理员先在后台添加。")
+        raise Fail(400, "请选择用哪个接口。")
+
+    def _arm_api(self, job):
+        """调用方拿着 cond。接口任务不进显卡队列，标成正在做。"""
+        job.status, job.started = "running", time.time()
+        self.api_lives[job.id] = Live(time.monotonic(), 0, 0, job.steps, gaps=[])
+        self._save(job)
+
+    def _run_api(self, job):
+        while not self.api_slots.acquire(timeout=0.2):
+            live = self.api_lives.get(job.id)
+            if not live or live.stop or self.stopping:
+                with self.cond:
+                    if job.status == "running":
+                        job.status, job.finished = "cancelled", time.time()
+                        self.api_lives.pop(job.id, None)
+                        self._save(job)
+                return
+        try:
+            self._work(job, self.api_lives.get(job.id))
+        finally:
+            self.api_slots.release()
+
     def cancel(self, job):
-        """排队的马上取消；正在做的让显卡停下来，停好才算取消，下一条接着做。"""
+        """排队的马上取消；正在做的让它停下来，停好才算取消。"""
         with self.cond:
-            if job.id == self.running and not self.live.sealed:
-                if not self.live.stop:
-                    self.live.stop = True
+            live = self.api_lives.get(job.id)
+            if live is None and job.id == self.running:
+                live = self.live
+            if live and not live.sealed:
+                if not live.stop:
+                    live.stop = True
                     log.info("任务 %s 正在取消", job.id)
                 return
             if job.id not in self.queue:
@@ -791,8 +843,9 @@ class Studio:
 
     # --- 时间和状态 ---
 
-    def _remaining(self, now):
-        job, live = self.jobs[self.running], self.live
+    def _remaining(self, now, job=None, live=None):
+        job = job or self.jobs[self.running]
+        live = live or self.live
         if job.channel:
             return max(self.channels.typical(job.channel) - (now - live.start), 1)
         total, tail = self.eta.total(*job.size, job.seconds, job.refs), self.eta.tail(*job.size, job.seconds, job.refs)
@@ -880,22 +933,26 @@ class Studio:
             out["channel_name"] = self.channels.label(job.channel)
         if job.status == "queued" and job.id in rows:
             ahead, wait, own = rows[job.id]
-            hold = None if job.channel else (self.session and self.session.hold())
+            hold = None if job.channel or not self.prefs.use_gpu else (self.session and self.session.hold())
             out.update(ahead=ahead, hold=hold)
-            if job.channel and not self.channels.usable(job.channel):
+            if not job.channel and not self.prefs.use_gpu:
+                out["error"] = "现在不使用显卡，这条不会做了，请取消。"
+            elif job.channel and not self.channels.usable(job.channel):
                 out["error"] = "这个接口已经停用，取消后可以换一个。"
             elif not hold:        # 不知道什么时候开机，就不给时间
                 out.update(wait_s=round(wait), remaining_s=round(wait + own))
-        elif job.id == self.running:
-            live = self.live
+        elif job.id == self.running or job.id in self.api_lives:
+            live = self.api_lives.get(job.id) or self.live
+            if not live:
+                return out
             if live.step >= live.steps:
                 phase = "fetching" if live.phase == "fetching" else "finishing"
             elif live.step:
                 phase = "sampling"
             else:
                 phase = live.phase or ("loading" if live.cold_s else "preparing")
-            out.update(phase=phase, step=live.step, steps=live.steps, boot=live.booted, stopping=live.stop,
-                       remaining_s=round(self._remaining(time.monotonic())))
+            out.update(phase=phase, step=live.step, steps=live.steps, boot=live.booted and self.prefs.use_gpu and not job.channel,
+                       stopping=live.stop, remaining_s=round(self._remaining(time.monotonic(), job, live)))
         elif job.status == "done":
             out["video"] = self.video_path(job).is_file()
             out["filename"] = job.filename
@@ -913,16 +970,27 @@ class Studio:
             shown.sort(key=lambda j: j.created, reverse=True)
             tiers = [self._tier(t) for t in self.config.tiers]
             reason = None if self.online else getattr(self.backend, "offline_reason", None)
-            hold = self.session and self.session.hold()
-            cold = cold and not hold
+            if not user.admin and reason:
+                reason = "现在还不能生成，请稍后再试。"
+            hold = self.session and self.session.hold() if self.prefs.use_gpu else None
+            cold = cold and not hold and self.prefs.use_gpu
             others = {self.jobs[i].owner for i in (*self.queue, *filter(None, [self.running]))} - {user.name}
-            crowded = len(others) >= 2 and not user.admin and "fast" in self.config.tiers
-            return {"online": self.online, "offline_reason": reason, "gpu": self.session and self.session.view(user.admin),
+            crowded = self.prefs.use_gpu and len(others) >= 2 and not user.admin and "fast" in self.config.tiers
+            if not self.prefs.use_gpu:
+                ready = bool(self.channels.public())
+                reason = None if ready else "还没有可用的视频接口。"
+                queue = {"count": 0, "wait_s": 0, "hold": None, "people": 0, "suggest": None, "cold_s": 0, "boot": False}
+                online, gpu = ready, None
+            else:
+                queue = {"count": count, "wait_s": round(wait), "hold": hold,
+                         "people": len(others), "suggest": "fast" if crowded else None,
+                         "cold_s": round(self.eta.cold) if cold else 0,
+                         "boot": cold and self.eta.expected_cold > BASELINE_COLD * self.eta.scale * 1.5}
+                online = self.online
+                gpu = self.session.view(True) if user.admin and self.session else None
+            return {"online": online, "offline_reason": reason, "use_gpu": self.prefs.use_gpu, "gpu": gpu,
                     "jobs": [self.view(j, user, rows) for j in shown[:HISTORY]],
-                    "queue": {"count": count, "wait_s": round(wait), "hold": hold,
-                              "people": len(others), "suggest": "fast" if crowded else None,
-                              "cold_s": round(self.eta.cold) if cold else 0,
-                              "boot": cold and self.eta.expected_cold > BASELINE_COLD * self.eta.scale * 1.5},
+                    "queue": queue,
                     "tiers": tiers, "today": {"used": self.used_today(user.name)[user.daily is not None], "limit": user.daily}}
 
     def _tier(self, name):
@@ -967,11 +1035,12 @@ class Studio:
         self.online = alive
 
     def _pick(self):
-        """下一条现在就能做的。要显卡但显卡没好的先跳过，不挡住接口上的任务。"""
+        """下一条要显卡、而且现在就能做的。接口任务不进这里。没用显卡时，一条都不挑。"""
+        if not self.prefs.use_gpu or not self._gpu_open():
+            return None
         for i in self.order():
-            job = self.jobs[i]
-            if self._blocks(job):
-                return job
+            if not self.jobs[i].channel:
+                return self.jobs[i]
         return None
 
     def _loop(self):
@@ -998,8 +1067,9 @@ class Studio:
                 log.exception("后台线程出错，继续运行")
                 time.sleep(1)
 
-    def _work(self, job):
-        live, out = self.live, self.video_path(job)
+    def _work(self, job, live=None):
+        live = live or self.live
+        out = self.video_path(job)
         part = out.with_suffix(".part")
         estimate = self.eta.total(*job.size, job.seconds, job.refs) + self.eta.cold
 
@@ -1081,7 +1151,9 @@ class Studio:
             self._probed = float("-inf")    # 马上确认后端还在不在
         finally:
             with self.cond:
-                self.running = self.live = None
+                if self.running == job.id:
+                    self.running = self.live = None
+                self.api_lives.pop(job.id, None)
                 self.active_at = time.monotonic()
                 self._save(job)
         if job.status == "done" and self.s.backup:
@@ -1533,6 +1605,14 @@ def create_app(settings, backend=None, on_idle=None):
         if not row:
             raise Fail(404, "没有这个接口。")
         return await run_in_threadpool(channels.probe, row, studio.http)
+
+    @app.post("/api/admin/settings")
+    async def site_settings(request: Request, user=Depends(host)):
+        body = await read_body(request)
+        if "use_gpu" in body:
+            studio.prefs.set_use_gpu(body.get("use_gpu"))
+            log.info("显卡出片已%s", "打开" if studio.prefs.use_gpu else "关掉")
+        return {"use_gpu": studio.prefs.use_gpu}
 
     @app.post("/api/jobs/{job_id}/cancel")
     def cancel(job_id: str, user=Depends(writer)):

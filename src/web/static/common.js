@@ -147,6 +147,10 @@ const apiSeconds = () => channelList().find((c) => c.id === engine)?.typical_s |
 
 function syncEngine() {
   const list = channelList();
+  if (state && state.use_gpu === false) {
+    if (!list.some((c) => c.id === engine)) engine = list[0] ? list[0].id : "";
+    return;
+  }
   if (!list.length) { engine = ""; return; }
   if (engine && !list.some((c) => c.id === engine)) engine = "";
   if (!enginePicked && !state.online && !engine) engine = list[0].id;
@@ -154,8 +158,11 @@ function syncEngine() {
 
 function engineOptions(onPick) {
   syncEngine();
-  if (!channelList().length) return [];
-  return [{ id: "", name: "显卡" }, ...channelList().map((c) => ({ id: c.id, name: c.name }))].map((c) => {
+  const list = channelList();
+  if (state && state.use_gpu === false && list.length < 2) return [];
+  if (!list.length) return [];
+  const options = [...(state.use_gpu === false ? [] : [{ id: "", name: "显卡" }]), ...list.map((c) => ({ id: c.id, name: c.name }))];
+  return options.map((c) => {
     const radio = el("input", { type: "radio", name: "engine", value: c.id, checked: c.id === engine });
     radio.addEventListener("change", () => { engine = c.id; enginePicked = true; onPick(); });
     return el("label", { className: "tier" }, radio, el("strong", { textContent: c.name }));
@@ -281,9 +288,10 @@ const HOLD = {
 
 function holdNote() {
   const { hold, count } = state.queue, ahead = count ? `前面有 ${count} 条，` : "";
-  if (!state.online) return "现在还不能提交";
+  if (!state.online && state.use_gpu !== false) return "现在还不能提交";
+  if (!state.me.admin) return `现在还不能开始，${ahead}排上以后会自动做`;
   if (hold === "grabbing") return `正在抢显卡，${ahead}抢到就轮着做`;
-  return `${state.gpu.state === "closing" ? "显卡正在关闭" : "显卡没开"}，${ahead}先排队，等下次开机再做`;
+  return `${state.gpu && state.gpu.state === "closing" ? "显卡正在关闭" : "显卡没开"}，${ahead}先排队，等下次开机再做`;
 }
 
 // ---------- 画质选项 ----------
