@@ -21,6 +21,7 @@ let saveTimer = 0;
 let saving = null;
 let dirty = false;
 const drafts = new Map();   // 图片卡片号 -> 还没提交的要求
+const batches = new Set();      // 同一张图一次生成多个版本时，只自动打开一次
 
 const newId = () => Array.from(crypto.getRandomValues(new Uint8Array(6)), (b) => b.toString(16).padStart(2, "0")).join("");
 const card = (id) => board.cards.find((c) => c.id === id);
@@ -75,7 +76,7 @@ async function openBoard(id, keepView) {
   for (const [k, v] of Object.entries(full.assets)) sizes.set(k, v);
   absorb(full);
   board = { id: full.id, name: full.name, rev: full.rev, cards: full.cards, story: full.story };
-  if (!keepView) { chosen.clear(); past = []; drafts.clear(); }
+  if (!keepView) { chosen.clear(); past = []; drafts.clear(); batches.clear(); }
   chosen = new Set([...chosen].filter(card));
   dirty = false;
   history.replaceState(null, "", `#${id}`);
@@ -147,7 +148,10 @@ async function poll() {
     if (e.status === 404 && asked) { location.hash = ""; return location.reload(); }     // 这张画布在别处删掉了
     misses++;
   }
-  if (board) render();
+  if (board) {
+    render();
+    if (!misses && asked === board.id) showCompleted();
+  }
   clearTimeout(timer);
   const busy = [...jobs.values()].some(active) || film?.status === "running";
   timer = setTimeout(poll, document.hidden ? (busy ? 8000 : 30000) : 2500);
@@ -517,7 +521,10 @@ function dockWrite(dock, c) {
     placeholder: "想让它怎么动？写清动作、镜头和声音，例如：火车慢慢开过来，镜头跟着走，能听到汽笛声。" });
   ask.setAttribute("aria-label", "想让它怎么动");
   const much = el("p", { className: "tally", hidden: true });
-  ask.addEventListener("input", () => { drafts.set(c.id, ask.value); tally(ask, much); placeDock(); });
+  ask.addEventListener("input", () => {
+    for (const batch of batches) if (batch.source === c.id) batch.edited = true;
+    drafts.set(c.id, ask.value); tally(ask, much); placeDock();
+  });
   tally(ask, much);
   const modes = el("section", { id: "modes", className: "modes" });
   const engines = engineOptions(() => dockEstimate(c));
@@ -651,9 +658,30 @@ async function addVideo(id, from) {
   return c;
 }
 
+function showCompleted() {
+  for (const batch of batches) {
+    if (batch.sending) continue;
+    const clips = batch.ids.map(card).filter(Boolean);
+    if (clips.some((c) => jobOf(c) && active(jobOf(c)))) continue;
+    batches.delete(batch);
+    const result = clips.find(ready);
+    if (!result) continue;
+    if (batch.source && !batch.edited && drafts.get(batch.source)?.trim() === batch.prompt) {
+      drafts.delete(batch.source);
+      if (chosen.size === 1 && chosen.has(batch.source) && $("ask")) {
+        $("ask").value = "";
+        $("ask").dispatchEvent(new Event("input"));
+      }
+    }
+    if (!document.querySelector("dialog[open]")) look([result], true);
+  }
+}
+
 async function generate(c, prompt, count) {
   if (!prompt) { $("ask").focus(); throw new Error("请写一句想让它怎么动。"); }
   const made = [];
+  const batch = { source: c.id, prompt, ids: [], sending: true };
+  batches.add(batch);
   for (let i = 0; i < count; i++) {
     const form = new FormData();
     form.append("from_asset", c.asset);
@@ -666,11 +694,13 @@ async function generate(c, prompt, count) {
     try {
       made.push(await addVideo((await send("/api/jobs", form)).id, c));
     } catch (e) {
-      if (!i) throw e;
+      if (!i) { batches.delete(batch); throw e; }
       toast(`只提交了 ${i} 个版本：${e.message}`);
       break;
     }
   }
+  batch.ids = made.map((m) => m.id);
+  batch.sending = false;
   if (made.every((m) => card(m.id)) && card(c.id)) reveal(card(c.id), ...made);
   await poll();
 }
@@ -686,6 +716,7 @@ async function retry(c) {
   const fresh = (await get("/api/state")).jobs.find((x) => x.id === id);      // 接口任务不排队，直接就在做
   jobs.set(id, fresh || { ...j, id, status: "queued", ahead: 0, error: null });
   change(() => { card(c.id).job = id; }, false);
+  batches.add({ ids: [c.id] });
   await poll();
 }
 
@@ -922,11 +953,11 @@ function figure(c, props) {      // props 给了就是一起放的画面，没�
   return el("figure", {}, el("div", { className: "pane" }, box), el("figcaption", { textContent: name, title: name }));
 }
 
-function look(cards) {
+function look(cards, wait = false) {
   cards = cards.filter((c) => c.type === "image" || ready(c));
   if (!cards.length) throw new Error("选中的视频还没做好。");
   if (cards.length === 1) {
-    const c = cards[0], fig = figure(c, {});
+    const c = cards[0], fig = figure(c, { wait });
     const v = fig.querySelector("video");
     return openViewer(v ? "放大看" : "原图", [fig], 1, v ? [el("p", { textContent: "暂停在喜欢的画面，可以从那一帧接着拍。" }),
       button("从这一帧接着拍", async () => { v.pause(); await goOn(c, v.currentTime); $("viewer").close(); $("ask")?.focus(); }, "next", "main")] : []);

@@ -12,6 +12,8 @@ let chosen = false;         // 用户自己选过画质，之后就不再替他�
 let eased = false;          // 因为人多，替他选过一次快速
 let doing = null;           // 上次还没做完的编号，用来认出刚做好的
 const fresh = new Set();    // 这次打开网页后做好、还没点开看过的
+const submitted = new Map();   // 只跟踪当前页面提交的任务，避免打开历史作品或其他窗口的任务
+let draftVersion = 0;
 
 const IDEAS = [
   ["转头看镜头", "慢慢转过头看向镜头，镜头轻轻推近，能听到窗外的雨声。"],
@@ -79,6 +81,7 @@ async function choose(file) {
 function setPicked(next) {
   if (picked && picked.url.startsWith("blob:")) URL.revokeObjectURL(picked.url);
   picked = next;
+  draftVersion++;
   $("photo").classList.toggle("has", !!next);
   $("drop").hidden = !next;
   $("file").value = "";
@@ -169,7 +172,10 @@ function put(text) {        // 走输入法那条路，填错了可以 Ctrl+Z �
   const box = $("prompt");
   box.focus({ preventScroll: true });
   box.select();
-  if (!document.execCommand("insertText", false, text)) box.value = text;
+  if (!document.execCommand("insertText", false, text)) {
+    box.value = text;
+    draftVersion++;
+  }
   tally(box, $("tally"));
 }
 
@@ -261,6 +267,7 @@ async function again(job) {
   retryOptions(form, job);
   for (const blob of await refsOf(job)) form.append("ref", blob, "ref");
   const made = await send("/api/jobs", form);
+  submitted.set(made.id, null);
   $("view").close();
   await poll();
   reveal(made.id);
@@ -505,13 +512,13 @@ function tile(job) {
 
 // ---------- 大图查看 ----------
 
-function look(id) {
+function look(id, wait = false) {
   opened = id;
   fresh.delete(id);
   history.replaceState(null, "", `#${id}`);
   if (!$("view").open) $("view").showModal();
   $("view").focus();
-  drawView();
+  drawView(wait);
 }
 
 function turn(by) {
@@ -519,7 +526,7 @@ function turn(by) {
   if (next) look(next.id);
 }
 
-function drawView() {
+function drawView(wait = false) {
   if (!$("view").open) return;
   const all = works(), i = all.findIndex((j) => j.id === opened), job = all[i];
   if (!job) return $("view").close();
@@ -530,7 +537,7 @@ function drawView() {
   const key = `${job.id} ${job.status} ${job.video}`;
   if ($("mat").dataset.key === key) return;
   $("mat").dataset.key = key;
-  buildView(job);
+  buildView(job, wait);
   const from = Math.max(0, Math.min(i - 2, all.length - 6));
   $("near").replaceChildren(...(all.length < 2 ? [] : all.slice(from, from + 6)).map((j) => {
     const node = el("button", { type: "button", ariaLabel: `看：${j.prompt.slice(0, 40)}`, title: j.prompt, className: j.status === "done" && j.video ? "" : "pale" }, el("img", { src: media(j, "frame"), alt: "" }));
@@ -540,11 +547,11 @@ function drawView() {
   }));
 }
 
-function buildView(job) {
+function buildView(job, wait) {
   const frame = media(job, "frame"), failed = job.status === "failed", playable = job.status === "done" && job.video;
   const oops = el("p", { className: "oops", role: "alert" });
   const words = el("p", { className: job.prompt.length < 90 && playable ? "words title" : "words", textContent: job.prompt });
-  const show = playable ? player(media(job, "video"), frame, { silent: job.silent }) : el("div", {}, el("img", { className: "dim", src: frame, alt: "" }));
+  const show = playable ? player(media(job, "video"), frame, { silent: job.silent, wait }) : el("div", {}, el("img", { className: "dim", src: frame, alt: "" }));
   show.classList.add("fit");
   show.style.setProperty("--ratio", job.width / job.height);
   $("spill").src = frame;
@@ -603,6 +610,27 @@ addEventListener("hashchange", () => {
 
 // ---------- 整页 ----------
 
+function showCompleted() {
+  if (!submitted.size || misses) return;
+  let preview;
+  for (const job of state.jobs) {
+    if (!submitted.has(job.id) || active(job)) continue;
+    const version = submitted.get(job.id);
+    submitted.delete(job.id);
+    if (!job.mine || job.status !== "done" || !job.video) continue;
+    if (version === draftVersion) {
+      $("prompt").value = "";
+      tally($("prompt"), $("tally"));
+    }
+    preview ??= job.id;
+  }
+  // 取消的任务会从列表消失。不要让后台完成的另一条打断正在看的作品。
+  for (const id of doing || []) {
+    if (!state.jobs.some((j) => j.id === id)) submitted.delete(id);
+  }
+  if (preview && !opened && !document.querySelector("dialog[open]")) look(preview, true);
+}
+
 function render() {
   if (!state) return routeNotice($("offline"), misses > 1);
   syncEngine();
@@ -613,7 +641,6 @@ function render() {
   tally($("prompt"), $("tally"));
 
   for (const job of state.jobs) if (doing?.has(job.id) && job.status === "done") fresh.add(job.id);
-  doing = new Set(state.jobs.filter(active).map((j) => j.id));
 
   ease();
   drawEstimate();
@@ -627,6 +654,8 @@ function render() {
   $("hello").hidden = !empty;
   $("more").hidden = empty;
   if (wanted) follow();
+  showCompleted();
+  doing = new Set(state.jobs.filter(active).map((j) => j.id));
 
   const running = state.jobs.find((j) => j.mine && j.status === "running") || state.jobs.find((j) => j.mine && active(j));
   const ended = watching && !running && state.jobs.find((j) => j.id === watching);
@@ -646,6 +675,7 @@ $("composer").addEventListener("submit", async (event) => {
   if (busy || !state || $("submit").disabled) return;
   say("");
   const prompt = $("prompt").value.trim();
+  const version = draftVersion;
   if (!picked) { say("请先放一张图。"); return $("slot").focus(); }
   if (!prompt) { say("请写一句想让它怎么动。"); return $("prompt").focus(); }
   if (!tally($("prompt"), $("tally"))) return $("prompt").focus();
@@ -665,6 +695,7 @@ $("composer").addEventListener("submit", async (event) => {
     const made = await send("/api/jobs", form, (part) => {
       go.textContent = part < 1 ? `上传 ${Math.round(part * 100)}%` : "正在提交";
     });
+    submitted.set(made.id, version);
     await poll();
     reveal(made.id);
   } catch (e) {
@@ -678,7 +709,10 @@ $("composer").addEventListener("submit", async (event) => {
 $("modes").addEventListener("click", (e) => {       // 点了本来就选着的那档，也算自己选过
   if (e.target.closest(".tier")) chosen = true;
 });
-$("prompt").addEventListener("input", () => tally($("prompt"), $("tally")));
+$("prompt").addEventListener("input", () => {
+  draftVersion++;
+  tally($("prompt"), $("tally"));
+});
 $("slot").addEventListener("click", () => $("file").click());
 $("drop").addEventListener("click", () => { setPicked(null); $("slot").focus(); });
 $("file").addEventListener("change", () => choose($("file").files[0]));
