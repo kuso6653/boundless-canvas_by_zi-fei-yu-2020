@@ -175,7 +175,7 @@ powershell -ExecutionPolicy Bypass -File .\run_local.ps1
 
 服务器用 systemd，或者用 Docker Compose。步骤、环境变量和反向代理示例在 [deploy/README.md](deploy/README.md)。
 
-推到 `main` 会自动构建镜像并发布到 `ghcr.io/zi-fei-yu-2020/h3-video`。第一版是 `0.0.1`，之后每次推送加最后一位，`latest` 始终是最新一版。不用自己打标签。
+每次推送到 `main`，GitHub Actions 会构建并发布 `ghcr.io/zi-fei-yu-2020/h3-video` 镜像。版本从 `0.0.1` 开始递增，`latest` 指向最新镜像。发布成功后，[Releases](https://github.com/zi-fei-yu-2020/h3-video/releases) 会自动列出对应版本的更新记录、镜像拉取命令和部署说明。
 
 ## 使用前要知道
 

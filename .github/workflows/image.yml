@@ -7,7 +7,7 @@ on:
 
 concurrency:
   group: release-image
-  cancel-in-progress: false
+  queue: max
 
 permissions:
   contents: write
@@ -71,6 +71,45 @@ jobs:
             git tag "${tag}"
             git push origin "refs/tags/${tag}"
           fi
+
+      - name: 发布 GitHub Release
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          TAG: ${{ steps.ver.outputs.tag }}
+          IMAGE: ${{ steps.ver.outputs.image }}
+        run: |
+          set -euo pipefail
+          publish() {
+            local tag="$1" notes="$RUNNER_TEMP/$1.md" previous
+            if gh release view "$tag" >/dev/null 2>&1; then
+              echo "$tag 已发布"
+              return
+            fi
+            previous=$(git describe --tags --match 'v[0-9]*.[0-9]*.[0-9]*' --abbrev=0 "$tag^" 2>/dev/null || true)
+            {
+              echo '## 本次更新'
+              echo
+              git log --no-merges --format='- %s (%h)' "${previous:+$previous..}$tag"
+              echo
+              echo '## 拉取此版本'
+              echo
+              echo '```bash'
+              echo "docker pull $IMAGE:${tag#v}"
+              echo '```'
+              echo
+              echo "[部署说明]($GITHUB_SERVER_URL/$GITHUB_REPOSITORY/blob/$tag/deploy/README.md)"
+              if [[ -n "$previous" ]]; then
+                echo " · [完整改动]($GITHUB_SERVER_URL/$GITHUB_REPOSITORY/compare/$previous...$tag)"
+              fi
+            } > "$notes"
+            gh release create "$tag" --verify-tag --title "h3-video $tag" --notes-file "$notes"
+          }
+
+          # 首版只发布了镜像和标签，首次升级时补齐发布记录。
+          if [[ "$TAG" == v0.0.2 ]] && git rev-parse --verify --quiet refs/tags/v0.0.1 >/dev/null; then
+            publish v0.0.1
+          fi
+          publish "$TAG"
 
       - name: 镜像设为公开
         continue-on-error: true
