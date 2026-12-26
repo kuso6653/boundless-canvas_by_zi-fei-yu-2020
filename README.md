@@ -2,13 +2,21 @@
 
 上传一张图，写下画面怎么动、镜头怎么走、想听到什么声音，就可以生成一段视频。在画布上选中第一段的尾帧，接着拍下一段，再把片段排好顺序，导出完整影片。
 
-[▶ 播放 13 分 29 秒完整录屏](https://cdn.jsdelivr.net/gh/zi-fei-yu-2020/h3-video@a0bec76a74ab7ee641c5abf659ba9f01ccb7eea6/docs/demo/site-tour.mp4)　[下载原画质 WebM（约 76 MB）](https://raw.githubusercontent.com/zi-fei-yu-2020/h3-video/a0bec76a74ab7ee641c5abf659ba9f01ccb7eea6/docs/demo/site-tour.webm)
+[![FastAI · MiniMax H3 参考价每秒 0.08 元，点击注册](docs/assets/fastai-banner.png)](https://www.fastaitoken.com/register?aff=R77459FR9JU6&utm=video)
 
-[快速开始](#快速开始)　[登录与注册](#登录与注册)　[画布续拍](#画布续拍)　[我的配置](#我的配置)　[管理后台](#管理后台)　[部署指南](deploy/README.md)　[版本发布](https://github.com/zi-fei-yu-2020/h3-video/releases)
+本项目使用 [FastAI](https://www.fastaitoken.com/register?aff=R77459FR9JU6&utm=video) 调试视频接口，录屏中的两段列车视频由 MiniMax H3 Time 生成。
 
-[![创作页左侧选择首帧、时长和出片方式，右侧展示作品。点击播放完整录屏](docs/screenshots/create.png)](https://cdn.jsdelivr.net/gh/zi-fei-yu-2020/h3-video@a0bec76a74ab7ee641c5abf659ba9f01ccb7eea6/docs/demo/site-tour.mp4)
+## 完整操作录屏
 
-录屏无声。演示中先用共享接口生成列车驶过山谷的第一段视频，再用个人接口续拍。想直接看操作，可以跳到 [00:51 创作页生成](https://cdn.jsdelivr.net/gh/zi-fei-yu-2020/h3-video@a0bec76a74ab7ee641c5abf659ba9f01ccb7eea6/docs/demo/site-tour.mp4#t=51)、[05:42 用户管理](https://cdn.jsdelivr.net/gh/zi-fei-yu-2020/h3-video@a0bec76a74ab7ee641c5abf659ba9f01ccb7eea6/docs/demo/site-tour.mp4#t=342) 或 [07:08 个人接口与画布续拍](https://cdn.jsdelivr.net/gh/zi-fei-yu-2020/h3-video@a0bec76a74ab7ee641c5abf659ba9f01ccb7eea6/docs/demo/site-tour.mp4#t=428)。
+https://github.com/user-attachments/assets/f8628ac0-dbfe-48d3-bb9a-ca83527ce2eb
+
+[在浏览器中单独播放](https://cdn.jsdelivr.net/gh/zi-fei-yu-2020/h3-video@a0bec76a74ab7ee641c5abf659ba9f01ccb7eea6/docs/demo/site-tour.mp4)　[下载原画质 WebM（约 76 MB）](https://raw.githubusercontent.com/zi-fei-yu-2020/h3-video/a0bec76a74ab7ee641c5abf659ba9f01ccb7eea6/docs/demo/site-tour.webm)
+
+全长 13 分 29 秒，无声。以下章节链接会在独立播放器中打开。
+
+[00:51 创作页生成](https://cdn.jsdelivr.net/gh/zi-fei-yu-2020/h3-video@a0bec76a74ab7ee641c5abf659ba9f01ccb7eea6/docs/demo/site-tour.mp4#t=51)　[05:42 用户管理](https://cdn.jsdelivr.net/gh/zi-fei-yu-2020/h3-video@a0bec76a74ab7ee641c5abf659ba9f01ccb7eea6/docs/demo/site-tour.mp4#t=342)　[07:08 个人接口与画布续拍](https://cdn.jsdelivr.net/gh/zi-fei-yu-2020/h3-video@a0bec76a74ab7ee641c5abf659ba9f01ccb7eea6/docs/demo/site-tour.mp4#t=428)
+
+[快速开始](#快速开始)　[登录与注册](#登录与注册)　[创作页](#创作页)　[画布续拍](#画布续拍)　[我的配置](#我的配置)　[管理后台](#管理后台)　[部署指南](deploy/README.md)　[版本发布](https://github.com/zi-fei-yu-2020/h3-video/releases)
 
 ## 快速开始
 
@@ -20,7 +28,13 @@
 powershell -ExecutionPolicy Bypass -File .\run_local.ps1
 ```
 
-首次启动会创建虚拟环境并安装依赖。打开 [本地预览](http://127.0.0.1:18017)，从 `work/local/config.json` 读取测试用户名和随机密码。标有 `"admin": true` 的账号可以进入管理后台。
+首次启动会创建虚拟环境并安装依赖。在浏览器中打开以下地址。
+
+```text
+http://127.0.0.1:18017
+```
+
+测试用户名和随机密码保存在 `work/local/config.json` 中。标有 `"admin": true` 的账号可以进入管理后台。
 
 ### Docker Compose
 
@@ -38,7 +52,13 @@ docker compose pull
 docker compose up -d
 ```
 
-打开 [容器中的网站](http://127.0.0.1:18117)，用 `config.json` 中的用户名和密码登录。公网部署、HTTPS、数据卷备份和升级步骤见 [部署指南](deploy/README.md)。
+容器启动后，在浏览器中打开以下地址。
+
+```text
+http://127.0.0.1:18117
+```
+
+使用 `config.json` 中的用户名和密码登录。公网部署、HTTPS、数据卷备份和升级步骤见 [部署指南](deploy/README.md)。
 
 两种启动方式默认都用模拟后端，可以先体验上传、生成和导出。要生成真实视频，请配置视频接口，或按部署指南接入 Colab 或已有的 ComfyUI。
 
@@ -53,6 +73,12 @@ docker compose up -d
 <p align="center">
   <img src="docs/screenshots/register-mobile.png" width="300" alt="手机注册页，填写用户名和密码后注册并登录">
 </p>
+
+## 创作页
+
+上传首帧，写下动作、运镜和声音要求，选择时长、分辨率和出片方式。生成后可以在作品列表里播放、下载或继续编辑。
+
+![创作页左侧选择首帧、时长和出片方式，右侧展示作品](docs/screenshots/create.png)
 
 ## 画布续拍
 
@@ -75,6 +101,8 @@ docker compose up -d
 共享和个人接口都不占用站内显卡队列，也没有站内接口并发上限。服务商可能限流。三种方式都计入每日额度，每 5 秒计 1 条，不满 5 秒向上取整。例如 6 秒和 10 秒都计 2 条。
 
 ### 添加个人接口
+
+使用演示中的服务时，可先[注册 FastAI](https://www.fastaitoken.com/register?aff=R77459FR9JU6&utm=video)，再在「我的配置」中填写站点地址 `https://www.fastaitoken.com` 和自己的 API 密钥。
 
 每个账号可以保存一个个人接口。填写兼容视频网关的公网 HTTPS 地址和密钥，选择 MiniMax H3、MiniMax H3 Time，或从网关读取支持的 MiniMax 图生视频模型。保存时会测试连接，并将个人接口设为默认。网关未提供模型列表时，测试只能验证密钥，模型是否可用以实际生成为准。
 
