@@ -734,7 +734,7 @@ def look(row, width, height, resolution=""):
 
 
 def offers(row):
-    """这个接口有几档画质是真有区别的。「省时」只对自己的显卡有用；对方没有更小的画面时，「快速」和「标准」一样大、一样贵。"""
+    """这个接口有几档画质是真有区别的。「均衡」只对自己的显卡有用；对方没有更小的画面时，「快速」和「标准」一样大、一样贵。"""
     if kind_of(row) == "simple":
         return ["standard", "fast"]
     sizes = row.get("resolutions") or []

@@ -172,7 +172,7 @@
 .dock .why { max-width: 420px; padding: 4px 12px; color: var(--bad); font-size: var(--t-s); line-height: 1.45; white-space: normal; }
 
 /* 写要求 */
-.dock.write { z-index: 13; width: 416px; flex-direction: column; align-items: stretch; gap: 12px; padding: 14px; border-radius: var(--r-l); white-space: normal; user-select: text; overflow-y: auto; scrollbar-width: thin; }
+.dock.write { z-index: 13; width: 416px; flex-direction: column; align-items: stretch; gap: 9px; padding: 14px; border-radius: var(--r-l); white-space: normal; user-select: text; overflow-y: auto; scrollbar-width: thin; }
 .dock textarea { width: 100%; height: 100px; padding: 10px 12px; border: 0; border-radius: var(--r-m); background: var(--well); line-height: 1.6; resize: none; }
 .dock .tall { field-sizing: content; height: auto; min-height: 100px; max-height: clamp(100px, 100vh - 640px, 260px); scrollbar-width: thin; }
 .dock .tally { margin: -6px 2px 0; }
@@ -183,8 +183,10 @@
 .dock .engines { display: flex; flex-wrap: wrap; gap: 4px; min-height: 0; }      /* 横着排，面板才不会比画布还高 */
 .dock .row { display: flex; align-items: center; gap: 10px; }
 .dock .row .main { flex: 1; }
-.dock .cost { padding: 0 2px; color: var(--soft); font-size: var(--t-xs); line-height: 1.55; }
-.dock .cost b { color: var(--ink); font-weight: 600; }
+.dock .cost { padding: 0 2px; color: var(--soft); font-size: var(--t-xs); line-height: 1.55; overflow-wrap: anywhere; }
+.dock .cost:empty { display: none; }
+.dock.write > * { flex-shrink: 0; }
+.dock.write .row .main { white-space: nowrap; padding-inline: 8px; }
 .dock .foot { justify-content: space-between; margin: -4px -8px -6px; padding-top: 6px; border-top: 1px solid var(--line); font-size: var(--t-s); }
 
 /* ---------- 故事：通栏台面 ---------- */

@@ -55,7 +55,7 @@ LENGTHS = (5, 10)           # 能选的时长
 # 档位顺序就是网页上的顺序，第一个是默认。canvas 是 h3core.CANVAS 里的画布，8 步要用 turbo
 TIERS = {
     "standard": {"label": "标准", "note": "画面大，动作更细", "canvas": "standard", "turbo": False},
-    "saver": {"label": "省时", "note": "画面一样大，更快，细节可能少些", "canvas": "standard", "turbo": True},
+    "saver": {"label": "均衡", "note": "画面一样大，更快，细节可能少些", "canvas": "standard", "turbo": True},
     "fast": {"label": "快速", "note": "画面小，先看效果", "canvas": "fast", "turbo": False, "preview": True},
 }
 PROMPT_MAX = 5000      # 我们自己定的，模型和 ComfyUI 没有写死上限

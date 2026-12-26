@@ -485,6 +485,7 @@ function refStrip(c) {
         if (next.length) cardRefs.set(c.id, next);
         else cardRefs.delete(c.id);
         paint();
+        dockEstimate(c);
       });
       return img;
     }), add);
@@ -504,6 +505,7 @@ function refStrip(c) {
     }
     cardRefs.set(c.id, next);
     paint();
+    dockEstimate(c);
   };
   paint();
   return box;
@@ -517,7 +519,7 @@ function dockWrite(dock, c) {
   const much = el("p", { className: "tally", hidden: true });
   ask.addEventListener("input", () => { drafts.set(c.id, ask.value); tally(ask, much); placeDock(); });
   tally(ask, much);
-  const tiers = el("fieldset", { className: "tiers" }, el("legend", { className: "sr", textContent: "画质" }));
+  const modes = el("section", { id: "modes", className: "modes" });
   const engines = engineOptions(() => dockEstimate(c));
   const refs = refStrip(c);
   const seg = el("fieldset", { className: "seg" }, el("legend", { className: "sr", textContent: "出几条" }), ...[1, 2, 3].map((n) => {
@@ -528,8 +530,13 @@ function dockWrite(dock, c) {
   const go = button("生成", () => (tally(ask, much) ? generate(c, ask.value.trim(), copies) : ask.focus()), "", "main");
   go.id = "go";
   go.title = "快捷键 Ctrl+Enter";
-  secs = canDo(secs);
-  dock.append(ask, much, ...(engines.length ? [el("fieldset", { className: "tiers engines" }, el("legend", { className: "sr", textContent: "用哪边生成" }), ...engines)] : []), refs, tiers, el("p", { className: "cost", id: "eased", hidden: true }), el("div", { id: "dock-length" }), el("div", { id: "dock-size" }), el("div", { className: "row" }, seg, go), el("p", { className: "cost", id: "cost" }),
+  dock.append(el("div", { className: "setting" }, el("strong", {}, "视频时长"), el("div", { id: "dock-length" })),
+    ask, much, refs,
+    ...(engines.length ? [el("fieldset", { className: "tiers engines", ariaLabel: "用哪边生成" }, ...engines)] : []),
+    el("div", { id: "dock-size", className: "setting", hidden: true }), modes,
+    el("p", { className: "cost", id: "eased", hidden: true }),
+    el("p", { className: "cost", id: "cost" }), el("div", { className: "row" }, seg, go),
+    el("p", { className: "cost" }, "请不要用他人照片做冒充或违法的内容。"),
     el("div", { className: "row foot" }, button("放大看这张图", () => look([c]), "", "quiet"), button("移出画布", () => drop([c]), "", "quiet")));
 }
 let copies = 1;             // 一次出几条
@@ -550,56 +557,22 @@ function turnsNote(j) {
 function dockEstimate(c) {
   if (!state || !$("cost")) return;
   routeNotice($("offline"), misses > 1);
-  secs = canDo(secs);
-  const duration = $("dock-length"), size = $("dock-size");
-  if (duration.dataset.ids !== lengths().join()) {
-    duration.dataset.ids = lengths().join();
-    duration.replaceChildren(lengthRow(() => dockEstimate(c)));
-  }
-  if (size.dataset.ids !== sizeList().join()) {
-    size.dataset.ids = sizeList().join();
-    size.hidden = sizeList().length < 2;
-    size.replaceChildren(sizeRow(() => dockEstimate(c)) || "");
-  }
-  const tiers = tierList(), box = $("dock").querySelector("fieldset.tiers:not(.engines)"), ids = tiers.map((t) => t.id).join();
-  if (!tiers.some((t) => t.id === tier)) tier = tiers[0].id;
   easeTier();
-  box.hidden = tiers.length < 2;
-  if (box.dataset.ids !== ids) {
-    box.dataset.ids = ids;
-    box.querySelectorAll(".tier").forEach((n) => n.remove());
-    box.append(...tierRows((id) => { tier = id; tierPicked = true; dockEstimate(c); }));
-  }
-  const told = eased && !tierPicked && tier === "fast";
-  $("eased").hidden = !told;
-  if (told) $("eased").textContent = `${state.queue.suggest ? "现在" : "刚才"}人多，先选了快速，可以改。`;
-  box.querySelectorAll(".tier").forEach((row, i) => {
-    row.querySelector("input").checked = tiers[i].id === tier;
-    row.querySelector("time").textContent = state.use_gpu === false || usingApi() ? "" : `约 ${span(timeFor(ratioOf(c), tiers[i].id))}`;
-  });
+  const ratio = ratioOf(c), refresh = () => dockEstimate(c);
+  drawOptions($("dock-length"), $("dock-size"), refresh);
+  drawModes(ratio, cardRefs.get(c.id)?.length || 0, copies, (id) => {
+    tier = id;
+    tierPicked = true;
+    refresh();
+  }, eased && !tierPicked, misses > 1);
   $("dock").querySelectorAll(".engines input").forEach((r) => { r.checked = r.value === engine; });
-  const { wait_s: wait, count, people, cold_s: cold, boot, hold } = state.queue;
+  $("go").textContent = goText();
+  $("go").disabled = misses > 1 || !canSubmit();
   if (!validEngine(engine)) {
-    $("go").disabled = true;
     $("cost").replaceChildren(el("a", { href: "/my-config", textContent: "前往我的配置，选择出片方式" }));
     return;
   }
-  if (usingApi()) {
-    $("eased").hidden = true;
-    if ($("go").textContent !== "生成") $("go").textContent = "生成";
-    $("go").disabled = misses > 1 || !engine;
-    $("cost").replaceChildren(billNote(ratioOf(c)) || "直接开始，不排队", "。预计 ", el("b", { textContent: span(apiSeconds()) }), " 后做好。");
-    return;
-  }
-  const shared = copies > 1 && people;      // 和别人轮着做，后几条什么时候好说不准，只报第一条
-  const total = Math.max(0, left(wait)) + cold + timeFor(ratioOf(c)) * (shared ? 1 : copies);
-  const text = hold ? "先排队" : "生成";
-  if ($("go").textContent !== text) $("go").textContent = text;
-  const share = lengthNote(copies) && `，${lengthNote(copies)}`;
-  if (hold) $("cost").replaceChildren(`${holdNote()}${share}。请不要用他人照片做冒充或违法的内容。`);
-  else $("cost").replaceChildren(shared ? "第一条预计 " : "预计 ", el("b", { textContent: span(total) }), " 后做好" + (shared ? "，后面的轮着来" : "") + (count ? `，前面有 ${count} 条` : "") +
-    (cold ? (state.me?.admin ? (boot ? `，显卡要先开机，约多等 ${span(cold)}` : "，含加载模型") : "，还要准备一下") : "") + share + "。请不要用他人照片做冒充或违法的内容。");
-  $("go").disabled = misses > 1 || !state.online;
+  $("cost").textContent = misses > 1 ? "" : generationNote(ratio, copies);
 }
 
 function dockVideo(dock, c) {

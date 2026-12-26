@@ -138,12 +138,12 @@ const canDo = (s) => (lengths().includes(s) ? s : lengths()[0]);
 function lengthRow(onPick) {      // 选视频多长。档位一多就换成下拉，免得一排按钮溢出去
   const list = lengths();
   if (list.length > 3) {
-    const pick = el("select", { ariaLabel: "视频多长" }, ...list.map((s) => el("option", { value: s, textContent: `${s} 秒` })));
+    const pick = el("select", { ariaLabel: "视频时长" }, ...list.map((s) => el("option", { value: s, textContent: `${s} 秒` })));
     pick.value = String(secs);
     pick.addEventListener("change", () => { secs = +pick.value; onPick(); });
-    return el("label", { className: "long-pick" }, "时长", pick);
+    return el("div", { className: "long-pick" }, pick);
   }
-  return el("fieldset", { className: "seg lengths" }, el("legend", { className: "sr", textContent: "视频多长" }), ...list.map((s) => {
+  return el("fieldset", { className: "seg lengths" }, el("legend", { className: "sr", textContent: "视频时长" }), ...list.map((s) => {
     const radio = el("input", { type: "radio", name: "seconds", value: s, checked: s === secs });
     radio.addEventListener("change", () => { secs = s; onPick(); });
     return el("label", {}, radio, `${s} 秒`);
@@ -160,10 +160,6 @@ const usingApi = () => !!engine;
 // 交给接口的任务：对方只报个进度，说不出在加载模型还是在画
 const API_STEPS = [["preparing", "提交图片和要求"], ["remote", "对方正在做"], ["fetching", "取回成片"]];
 const quitAsk = (job) => (job.sent ? "对方仍会扣费，取消？" : "确定取消？");
-// 选了接口就只留它真有区别的几档画质
-const tierList = () => { const c = channelList().find((x) => x.id === engine); return c?.tiers ? state.tiers.filter((t) => c.tiers.includes(t.id)) : state.tiers; };
-const apiSeconds = () => channelList().find((c) => c.id === engine)?.typical_s || 180;
-
 function ratioValue(text) {
   const [a, b] = String(text).split(":").map(Number);
   return a > 0 && b > 0 ? a / b : 1;
@@ -215,7 +211,7 @@ function billNote(ratio) {
   const size = pickedSize();
   const rate = size && c?.prices ? c.prices[size] : null;
   const cost = rate != null ? `预估 $${(rate * secs).toFixed(2)}` : "";
-  const parts = [c?.name, c?.id === "personal" ? "个人账户付费" : "共享接口", outputLook(ratio), cost, "直接提交，不排队"].filter(Boolean);
+  const parts = [c?.name, c?.model !== c?.name && c?.model, c?.id === "personal" ? "个人账户付费" : "共享接口", outputLook(ratio), cost, "直接提交，不排队"].filter(Boolean);
   return parts.join("，");
 }
 
@@ -399,22 +395,96 @@ const HOLD = {
 };
 
 function holdNote() {
-  const { hold, count } = state.queue, ahead = count ? `前面有 ${count} 条，` : "";
-  if (!state.online && state.use_gpu !== false) return "现在还不能提交";
-  if (!state.me.admin) return `现在还不能开始，${ahead}排上以后会自动做`;
-  if (hold === "grabbing") return `正在抢显卡，${ahead}抢到就轮着做`;
-  return `${state.gpu && state.gpu.state === "closing" ? "显卡正在关闭" : "显卡没开"}，${ahead}先排队，等下次开机再做`;
+  const { hold, count } = state.queue;
+  const reason = hold === "grabbing" ? "正在申请显卡" : state.gpu?.state === "closing" ? "显卡正在关闭" : "显卡暂未开启";
+  return reason + (count ? `，前面有 ${count} 条` : "") + "，排队后将在显卡就绪时自动生成";
 }
 
-// ---------- 画质选项 ----------
+// ---------- 创作页和画布共用的生成设置 ----------
 
-function tierRows(onPick) {
-  return tierList().map((t) => {
-    const radio = el("input", { type: "radio", name: "tier", value: t.id });
-    radio.addEventListener("change", () => onPick(t.id));
-    return el("label", { className: "tier" }, radio, el("strong", { textContent: t.label }),
-      el("span", { textContent: t.note + (t.preview ? "（预览）" : "") }), el("time"));
-  });
+function drawOptions(duration, sizes, onPick) {
+  secs = canDo(secs);
+  const key = lengths().join();
+  if (duration.dataset.ids !== key) {
+    duration.dataset.ids = key;
+    duration.replaceChildren(lengthRow(onPick));
+  }
+  duration.querySelectorAll("input").forEach((r) => { r.checked = +r.value === secs; });
+  const pick = duration.querySelector("select");
+  if (pick) pick.value = String(secs);
+
+  const list = sizeList();
+  sizes.hidden = list.length < 2;
+  if (sizes.dataset.ids !== list.join()) {
+    sizes.dataset.ids = list.join();
+    sizes.replaceChildren();
+    if (!sizes.hidden) sizes.append(el("strong", {}, "分辨率"), sizeRow(onPick));
+  }
+  sizes.querySelectorAll("input").forEach((r) => { r.checked = r.value === pickedSize(); });
+}
+
+const modeNotes = { standard: "画质优先", saver: "性能均衡", fast: "速度优先" };
+
+function drawModes(ratio, refs, copies, onPick, autoFast, lost) {
+  const box = $("modes"), api = channelList().find((c) => c.id === engine);
+  // 网关直接选分辨率，简单接口仍可通过画布尺寸选择输出画质。
+  const simple = api?.kind === "simple";
+  const tiers = !api ? state.tiers : state.tiers.filter((t) => simple ? api.tiers.includes(t.id) : t.id === "standard");
+  if (!tiers.some((t) => t.id === tier)) tier = tiers[0].id;
+  const timed = !api && canSubmit() && !lost && !state.queue.hold;
+  box.hidden = !validEngine(engine) || (tiers.length < 2 && !timed);
+  const note = $("eased");
+  note.hidden = box.hidden || !!api || !autoFast || tier !== "fast";
+  if (!note.hidden) note.textContent = `${state.queue.suggest ? "现在" : "刚才"}人多，已选快速模式，画面较小，可切换。`;
+  if (box.hidden) return;
+
+  const key = [simple, ...tiers.map((t) => t.id)].join();
+  if (box.dataset.ids !== key) {
+    box.dataset.ids = key;
+    const title = simple ? "输出画质" : "生成模式";
+    const heading = el("div", { className: "mode-head" }, el("strong", {}, title),
+      el("span", { className: "mode-time", hidden: true }, icon("clock"), el("span", { ariaLive: "polite" })));
+    const cards = el("fieldset", { className: "tiers", ariaLabel: title, hidden: tiers.length < 2 });
+    for (const t of tiers) {
+      const radio = el("input", { type: "radio", name: "tier", value: t.id });
+      radio.addEventListener("change", () => onPick(t.id));
+      const detail = simple ? (t.id === "fast" ? "小尺寸" : "大尺寸") : modeNotes[t.id];
+      cards.append(el("label", { className: "tier", title: simple ? detail : t.note }, radio,
+        el("strong", {}, t.label), el("span", {}, detail)));
+    }
+    box.replaceChildren(heading, cards);
+  }
+  box.querySelectorAll("input").forEach((r) => { r.checked = r.value === tier; });
+  const eta = box.querySelector(".mode-time");
+  eta.hidden = !timed;
+  if (timed) {
+    const text = `${copies > 1 ? "每条" : ""}预计耗时 ${span(timeFor(ratio, tier, secs, refs))}`;
+    if (eta.lastChild.textContent !== text) eta.lastChild.textContent = text;
+  }
+}
+
+function goText() {
+  if (!validEngine(engine)) return "生成视频";
+  const queue = !usingApi() && state.online && state.queue.hold;
+  return `${queue ? "排队" : ""}生成 ${secs} 秒视频`;
+}
+
+function generationNote(ratio, copies = 1) {
+  const notes = [lengthNote(copies)];
+  if (usingApi()) notes.push(billNote(ratio));
+  else if (state.online) {
+    const { wait_s, count, cold_s, boot, hold, people } = state.queue;
+    if (hold) notes.push(holdNote());
+    else {
+      if (count) notes.push(`前面有 ${count} 条`);
+      const wait = Math.max(0, left(wait_s));
+      if (wait > 0) notes.push(`排队约 ${span(wait)}`);
+      if (cold_s) notes.push(`${boot ? "显卡启动" : "模型加载"}另需约 ${span(cold_s)}`);
+      if (copies > 1) notes.push(people ? "多人任务将轮流生成" : "多条视频将依次生成");
+    }
+  }
+  const line = notes.filter(Boolean).join("，");
+  return line ? line + "。" : "";
 }
 
 // ---------- 播放器 ----------

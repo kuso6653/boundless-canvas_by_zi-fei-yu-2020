@@ -168,7 +168,6 @@ h1, h2, h3 { font-weight: 700; line-height: 1.25; letter-spacing: -.01em; text-w
 .tier { position: relative; display: flex; align-items: center; gap: 10px; height: 31px; padding: 0 10px; border-radius: var(--r-s); font-size: var(--t-xs); color: var(--soft); cursor: pointer; transition: background-color var(--quick); }
 .tier input { position: absolute; opacity: 0; }
 .tier strong { white-space: nowrap; font-size: var(--t-s); font-weight: 500; color: var(--ink); }
-.tier time { margin-left: auto; color: var(--ink); font-variant-numeric: tabular-nums; white-space: nowrap; }
 .tier span { white-space: nowrap; }
 .tier:hover { background: var(--well); }
 .tier:has(:checked) { background: var(--well); }
@@ -191,3 +190,18 @@ h1, h2, h3 { font-weight: 700; line-height: 1.25; letter-spacing: -.01em; text-w
 .long-pick select { min-height: 36px; padding: 0 10px; border: 0; border-radius: var(--r-m); background: var(--well); color: var(--ink); }
 .lengths { gap: 4px; }
 .lengths label { flex: 1; }
+
+/* 创作页和画布共用同一组时长、模式和耗时提示。 */
+.setting, .mode-head { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 6px 12px; }
+.setting > div { max-width: 100%; }
+.setting .seg { min-inline-size: 0; flex-wrap: wrap; padding: 3px; }
+.setting .seg label { min-width: 58px; height: 30px; padding-inline: 5px; }
+.mode-head strong, .setting strong { font-size: 15px; }
+.mode-time { display: inline-flex; align-items: center; gap: 5px; color: var(--soft); font-size: var(--t-xs); font-variant-numeric: tabular-nums; }
+.mode-time .icon { width: 15px; height: 15px; }
+.modes .tiers { grid-auto-flow: column; grid-auto-columns: minmax(0, 1fr); gap: 6px; margin-top: 6px; min-height: 0; min-inline-size: 0; }
+.modes .tier, .make .engines .tier { display: grid; justify-items: center; gap: 0; height: auto; padding: 7px 4px; border-radius: var(--r-m); background: var(--well); }
+.modes .tier strong { font-size: 15px; font-weight: 600; }
+.modes .tier::before, .make .engines .tier::before { display: none; }
+.modes .tier:hover, .make .engines .tier:hover { background: var(--well-deep); }
+.modes .tier:has(:checked), .make .engines .tier:has(:checked) { background: var(--light-wash); box-shadow: inset 0 0 0 2px var(--light); }

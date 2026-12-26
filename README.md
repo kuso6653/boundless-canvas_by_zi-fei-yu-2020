@@ -156,7 +156,7 @@ http://127.0.0.1:18117
 | 档位 | 横图 / 方图 | 说明 |
 |---|---|---|
 | 标准 | 1344 × 768 / 768 × 768 | 20 步 |
-| 省时 | 与标准相同 | 8 步，有参考图时为 4 步 |
+| 均衡 | 与标准相同 | 8 步，有参考图时为 4 步 |
 | 快速 | 864 × 480 / 640 × 640 | 适合预览 |
 
 Colab 实例运行期间会消耗计算单元，新实例还需下载约 60 GB 模型。用完后请在管理页关闭实例并确认已释放。使用前可查阅 [Colab FAQ](https://research.google.com/colaboratory/faq.html) 和 [MiniMax H3 许可证](https://huggingface.co/MiniMaxAI/MiniMax-H3/raw/main/LICENSE)。

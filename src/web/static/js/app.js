@@ -194,48 +194,6 @@ function ease() {           // 人多时先选快速，只替用户选一次；�
   tier = "fast";
 }
 
-function tierNote(t) {
-  if (eased && !chosen && t.id === "fast") return `${state.queue.suggest ? "现在" : "刚才"}人多，先选了${t.label}，可以改。画面会小一些`;
-  return `${t.label}：${t.note}${t.preview ? "（预览）" : ""}`;
-}
-
-function drawTiers() {
-  const box = $("tiers"), tiers = tierList();
-  if (!tiers.some((t) => t.id === tier)) tier = tiers[0].id;
-  box.parentElement.hidden = tiers.length < 2;
-  const key = tiers.map((t) => t.id).join();
-  if (box.dataset.ids !== key) {
-    box.dataset.ids = key;
-    box.querySelectorAll(".tier").forEach((n) => n.remove());
-    box.append(...tierRows(useTier));
-  }
-  box.querySelectorAll("input").forEach((r) => { r.checked = r.value === tier; });
-  tiers.forEach((t, i) => {
-    box.querySelectorAll("time")[i].textContent = state.use_gpu === false || engine ? "" : `约 ${span(timeFor(picked ? picked.ratio : 16 / 9, t.id, secs, refs.length))}`;
-    if (t.id === tier && $("tier-note").textContent !== tierNote(t)) $("tier-note").textContent = tierNote(t);
-  });
-  const long = $("lengths"), sizes = $("sizes");
-  secs = canDo(secs);
-  if (long.dataset.ids !== lengths().join()) {
-    long.dataset.ids = lengths().join();
-    long.replaceChildren(lengthRow(drawEstimate));
-  }
-  long.querySelectorAll("input").forEach((r) => { r.checked = +r.value === secs; });
-  const pick = long.querySelector("select");
-  if (pick) pick.value = String(secs);
-  if (sizes) {
-    const key = sizeList().join();
-    sizes.hidden = sizeList().length < 2;
-    if (sizes.dataset.ids !== key) {
-      sizes.dataset.ids = key;
-      sizes.replaceChildren(sizeRow(drawEstimate) || "");
-    }
-    sizes.querySelectorAll("input").forEach((r) => { r.checked = r.value === pickedSize(); });
-  }
-}
-
-const goText = () => (state?.use_gpu !== false && !engine && state?.queue.hold ? "先排队" : "开始生成");
-
 function drawEngines() {
   const box = $("engine-box");
   if (!box) return;
@@ -257,30 +215,19 @@ function drawEstimate() {
   if (!state) return;
   drawEngines();
   routeNotice($("offline"), misses > 1);
-  if (!busy) $("submit").disabled = misses > 1 || !canSubmit();
-  drawTiers();
+  const ratio = picked ? picked.ratio : 16 / 9;
+  drawOptions($("lengths"), $("sizes"), drawEstimate);
+  drawModes(ratio, refs.length, 1, useTier, eased && !chosen, misses > 1);
+  if (!busy) {
+    $("submit").disabled = misses > 1 || !canSubmit();
+    $("submit").textContent = goText();
+  }
   if (!validEngine(engine)) {
     $("estimate").replaceChildren(el("a", { href: "/my-config", textContent: "选择出片方式" }));
     return;
   }
-  const { wait_s: wait, count, people, cold_s: cold, boot, hold } = state.queue;
-  if (!state.use_gpu || engine) {
-    if (!busy) $("submit").textContent = "开始生成";
-    const bill = billNote(picked ? picked.ratio : 16 / 9);
-    const notes = [bill || "直接开始，不排队"];
-    if (lengthNote()) notes.unshift(lengthNote());
-    $("estimate").replaceChildren(`${notes.join("。")}。预计 `, el("b", { textContent: span(apiSeconds()) }), " 后做好");
-    return;
-  }
-  if (!busy) $("submit").textContent = goText();
-  if (hold) return $("estimate").replaceChildren(`${holdNote()}${lengthNote() && `，${lengthNote()}`}。`);
-  const total = Math.max(0, left(wait)) + timeFor(picked ? picked.ratio : 16 / 9, tier, secs, refs.length) + cold;
-  const notes = lengthNote() ? [lengthNote()] : [];
-  // 前面 0 条也可能要等，手上正做的那条不一定算在条数里
-  if (count || wait) notes.push(`${count ? `前面 ${count} 条，` : ""}先等约 ${span(Math.max(1, left(wait)))}`);
-  if (cold) notes.push(state.me.admin ? (boot ? `显卡要先开机，约多等 ${span(cold)}` : `含加载模型约 ${span(cold)}`) : `还要准备一下，约多等 ${span(cold)}`);
-  if (!notes.length) notes.push(people ? "马上就能轮到" : picked ? "现在没人排队" : "按横图估算，方图更快");
-  $("estimate").replaceChildren(`${notes.join("，")}。预计 `, el("b", { textContent: span(total) }), " 后做好");
+  const note = misses > 1 ? "" : generationNote(ratio);
+  if ($("estimate").textContent !== note) $("estimate").textContent = note;
 }
 
 // ---------- 对一条作品能做的事 ----------
@@ -719,7 +666,7 @@ $("composer").addEventListener("submit", async (event) => {
   go.textContent = goText();
 });
 
-$("tiers").addEventListener("click", (e) => {       // 点了本来就选着的那档，也算自己选过
+$("modes").addEventListener("click", (e) => {       // 点了本来就选着的那档，也算自己选过
   if (e.target.closest(".tier")) chosen = true;
 });
 $("prompt").addEventListener("input", () => tally($("prompt"), $("tally")));

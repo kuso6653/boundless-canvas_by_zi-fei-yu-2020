@@ -365,7 +365,7 @@ def test_three_tiers_and_turning_them_off(world):
     w = world()
     c = w.client("小明")
     tiers = c.get("/api/state").json()["tiers"]
-    assert [(t["id"], t["label"], t["preview"]) for t in tiers] == [("standard", "标准", False), ("saver", "省时", False), ("fast", "快速", True)]
+    assert [(t["id"], t["label"], t["preview"]) for t in tiers] == [("standard", "标准", False), ("saver", "均衡", False), ("fast", "快速", True)]
     assert not any("步" in t["note"] for t in tiers)
     for keep, off in ((["fast", "standard"], "saver"), (["standard", "saver"], "fast"), (["standard"], "saver")):
         w.write(tiers=keep)
