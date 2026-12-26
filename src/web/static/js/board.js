@@ -372,7 +372,7 @@ function buildCard(c, j) {
       previewOnHover(node, face, clip(c));
       const at = (done, pace) => { node.style.setProperty("--pace", pace); node.style.setProperty("--done", done); };
       face.addEventListener("timeupdate", ({ target: v }) => {      // 预览放到哪，帧尺就走到哪
-        if (v.isConnected && v.duration) at((v.currentTime / v.duration) * 100, v.currentTime < 0.3 ? "0s" : "250ms");
+        if (v.isConnected && v.duration) at(playedPercent(v), v.currentTime < 0.3 ? "0s" : "250ms");
       }, true);
       node.addEventListener("pointerleave", () => at(0, "0s"));
     }
@@ -799,8 +799,20 @@ function drawWorks() {
 // ---------- 故事 ----------
 
 let filmSeen = "", told = 0;
-const lengthOf = (c) => jobOf(c)?.seconds || 5;
-const startOf = (long, i) => Array.from({ length: i }, (_, n) => long[n] || 5).reduce((a, b) => a + b, 0);      // 第 i 段从第几秒开始，空位按 5 秒算
+function lengthOf(c) {
+  const job = jobOf(c);
+  if (validDuration(job?.actual_seconds)) return job.actual_seconds;
+  return !ready(c) ? job?.seconds : null;
+}
+
+function startOf(lengths, i) {
+  let total = 0;
+  for (let n = 0; n < i; n++) {
+    if (!validDuration(lengths[n])) return "--";
+    total += lengths[n];
+  }
+  return i ? clipTime(total) : "0";
+}
 function drawStory() {
   const clips = board.story.map(card), reel = $("reel"), acts = $("story-acts"), long = clips.map(lengthOf);
   const waiting = clips.filter((c) => !ready(c)).length, blank = !board.cards.length;
@@ -810,12 +822,12 @@ function drawStory() {
     film?.status === "running" ? `正在拼第 ${Math.min(film.done + 1, film.jobs.length)} 段，共 ${film.jobs.length} 段` :
     same && film.status === "failed" ? film.error :
     waiting ? `共 ${clips.length} 段，其中 ${waiting} 段还没做好` :
-    `共 ${clips.length} 段，约 ${span(startOf(long, long.length), true)}` + (film?.status === "done" && !same ? "，改动后还没重新导出" : "");
-  const key = clips.map((c) => `${c.id}${ready(c)}${jobOf(c)?.seconds}`).join() + film?.id + film?.status + same + blank;
+    `共 ${clips.length} 段，${long.every(validDuration) ? "约 " + startOf(long, long.length) : "时长待获取"}` + (film?.status === "done" && !same ? "，改动后还没重新导出" : "");
+  const key = clips.map((c, i) => `${c.id}${ready(c)}/${long[i]}`).join() + film?.id + film?.status + same + blank;
   if (reel.dataset.key !== key) {
     const focus = document.activeElement?.closest?.("#reel li[data-id]") && [document.activeElement.closest("li").dataset.id, document.activeElement.dataset.do];
     reel.dataset.key = key;
-    const start = (i) => el("time", { textContent: i ? `${startOf(long, i)} 秒` : "0" });
+    const start = (i) => el("time", { textContent: !clips.length ? (i ? clipTime(i * 5) : "0") : startOf(long, i) });
     reel.replaceChildren(...clips.map((c, i) => reelItem(c, i, start(i))), ...(blank ? samples(start) : spare(clips.length, start)));
     if (focus) reel.querySelector(`li[data-id="${focus[0]}"] [data-do="${focus[1]}"]`)?.focus();
     if (clips.length > told) reel.scrollLeft = reel.scrollWidth;      // 新加的一段在最后，让它露出来
@@ -953,9 +965,9 @@ function watchStory(cards) {
   const note = el("p");
   const long = cards.map(lengthOf);
   const steps = figs.map((f, i) => {
-    const step = el("button", { type: "button", title: `从第 ${i + 1} 段放起` }, ruler(), i ? `${startOf(long, i)} 秒` : "0");
+    const step = el("button", { type: "button", title: `从第 ${i + 1} 段放起` }, ruler(), startOf(long, i));
     step.addEventListener("click", () => show(i));
-    f.querySelector("video").addEventListener("timeupdate", ({ target: v }) => { if (!f.classList.contains("off")) step.firstChild.style.setProperty("--done", (v.currentTime / (v.duration || long[i])) * 100); });
+    f.querySelector("video").addEventListener("timeupdate", ({ target: v }) => { if (!f.classList.contains("off")) step.firstChild.style.setProperty("--done", playedPercent(v)); });
     return step;
   });
   const show = (n) => {

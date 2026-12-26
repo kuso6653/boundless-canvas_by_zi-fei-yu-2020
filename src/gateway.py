@@ -510,6 +510,20 @@ def mock_video(image, w, h, out, silent, seconds):
         box.mux(audio.encode())
 
 
+def media_seconds(path):
+    """读取成片的容器时长，保留音轨比画面稍长的部分。"""
+    try:
+        import av
+        with av.open(str(path)) as box:
+            if box.duration and box.duration > 0:
+                return box.duration / av.time_base
+            return max((float(s.duration * s.time_base) for s in box.streams
+                        if s.type in ("video", "audio") and s.time_base and s.duration and s.duration > 0),
+                       default=None)
+    except (ImportError, OSError, ValueError, EOFError):
+        return None
+
+
 def audio_peak(path):
     """成片的音频峰值（0–1）。没有音轨算 0；没装 PyAV 返回 None。"""
     try:
@@ -561,7 +575,8 @@ class Job:
     error: str = None
     silent: bool = False
     backup: str = None          # ok 或 failed
-    seconds: int = SECONDS      # 视频多长；早先的记录里没有这一项，都是 5 秒
+    seconds: int = SECONDS      # 用户设定值，重试和计费仍用此值
+    actual_seconds: float = None  # MP4 的实测播放时长
     refs: int = 0               # 放了几张参考图
     deleted: float = None       # 删掉的时间。文件和要求都清掉，只留一条空记录算每天的条数
     channel: str = ""           # 空表示显卡，personal 表示本人的接口，否则为共享接口编号
@@ -650,6 +665,8 @@ class Studio:
             except (OSError, ValueError, TypeError) as e:
                 log.error("任务记录读不出来，跳过 %s：%s", path.name, e)
                 continue
+            if job.status == "done" and not job.deleted and job.actual_seconds is None:
+                job.actual_seconds = media_seconds(self.video_path(job))
             self.jobs[job.id] = job
         for job in sorted(self.jobs.values(), key=lambda j: j.created):
             if job.status == "running" and job.channel and job.remote:
@@ -1074,6 +1091,7 @@ class Studio:
         elif job.status == "done":
             out["video"] = self.video_path(job).is_file()
             out["filename"] = job.filename
+            out["actual_seconds"] = job.actual_seconds
         return out
 
     def views(self, ids, user):
@@ -1284,6 +1302,7 @@ class Studio:
             if not part.is_file() or not part.stat().st_size:
                 raise RuntimeError("后端没有产出文件")
             os.replace(part, out)
+            duration = media_seconds(out)
             took, tail = end - live.start, end - live.step_at if live.step else 0
             try:
                 peak = audio_peak(out)
@@ -1294,6 +1313,7 @@ class Studio:
                 if not job.channel:
                     self.backend.warm = True
                 job.status, job.finished, job.took_s = "done", time.time(), round(took, 1)
+                job.actual_seconds = duration
                 job.silent = peak is not None and peak < SILENT_PEAK
                 if job.channel and job.channel != "personal":
                     self.channels.learn(job.channel, took - live.queued_gpu)

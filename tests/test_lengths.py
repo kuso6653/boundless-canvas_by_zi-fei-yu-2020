@@ -77,6 +77,29 @@ def test_job_saved_before_lengths_existed(world, tmp_path):
     assert job(again.client("小明"), old)["seconds"] == 5
 
 
+def test_measured_length_survives_restart_and_old_jobs(world, tmp_path):
+    pytest.importorskip("av")
+    from test_boards import color_clip
+
+    clip = tmp_path / "short.mp4"
+    color_clip(clip, "red", frames=39, tone=False)
+    folder = tmp_path / "studio"
+    w = world(folder=folder, backend=FakeBackend(body=clip.read_bytes()))
+    c = w.client("小明")
+    key = submit(c, seconds="10")
+    result = finished(c, key)
+    assert result["actual_seconds"] == pytest.approx(39 / 24)
+    assert result["seconds"] == 10
+    w.studio.stop()
+    path = folder / "data" / "jobs" / f"{key}.json"
+    record = json.loads(path.read_text(encoding="utf-8"))
+    assert record.pop("actual_seconds") == result["actual_seconds"]
+    path.write_text(json.dumps(record), encoding="utf-8")
+    again = world(folder=folder, users=w.users)
+    restored = job(again.client("小明"), key)
+    assert restored["seconds"] == 10 and restored["actual_seconds"] == result["actual_seconds"]
+
+
 def test_mock_makes_the_length_asked(tmp_path):
     av = pytest.importorskip("av")
     from PIL import Image

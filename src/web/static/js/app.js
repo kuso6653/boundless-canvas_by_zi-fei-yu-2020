@@ -491,13 +491,13 @@ function tile(job) {
   const node = el("article", { className: `tile${playable ? "" : " pale"}${job.status === "failed" ? " failed" : ""}` }, frame,
     el("div", { className: "cap" }, el("p", { textContent: job.prompt, title: job.prompt }),
       el("p", job.status === "failed" ? { textContent: job.error || "没做成", title: job.error || "" } :
-        { textContent: `${job.mine ? "" : `${job.owner}，`}${madeAt(job)}，${job.tier_label} ${job.seconds} 秒` })));
+        { textContent: `${job.mine ? "" : `${job.owner}，`}${madeAt(job)}，${job.tier_label} ${validDuration(job.actual_seconds) ? clipTime(job.actual_seconds) : `设定 ${job.seconds} 秒`}` })));
   node.style.setProperty("--ratio", job.width / job.height);
   if (playable) {
     const ruler = el("div", { className: "ruler" });
     over.append(el("a", { href: media(job, "video") + "?download=1", download: job.filename, ariaLabel: "下载", title: "下载" }, icon("down")), ruler);
     previewOnHover(frame, open, media(job, "video"));
-    frame.addEventListener("timeupdate", (e) => ruler.style.setProperty("--done", (e.target.currentTime / (e.target.duration || 5)) * 100), true);
+    frame.addEventListener("timeupdate", (e) => ruler.style.setProperty("--done", playedPercent(e.target)), true);
     frame.addEventListener("pointerleave", () => ruler.style.setProperty("--done", 0));
   }
   return node;
@@ -550,9 +550,18 @@ function buildView(job) {
   $("spill").src = frame;
   $("mat").replaceChildren(show);
 
-  const facts = [["画质", job.tier_label], ["时长", `${job.seconds} 秒`], ["尺寸", `${job.width}×${job.height}`], ["用时", job.took_s && span(job.took_s, true)],
-    ["提交", madeAt(job)], ["谁做的", !job.mine && job.owner]].filter(([, v]) => v);
-  if (job.refs) facts.splice(3, 0, ["参考图", el("span", { className: "used" }, ...Array.from({ length: job.refs }, (_, i) =>
+  const actual = el("span", { textContent: validDuration(job.actual_seconds) ? clipTime(job.actual_seconds) : "待获取" });
+  if (playable && !validDuration(job.actual_seconds)) {
+    const video = show.querySelector("video");
+    video.addEventListener("durationchange", () => {
+      if (validDuration(video.duration)) actual.textContent = clipTime(video.duration);
+    });
+  }
+  const facts = [["画质", job.tier_label], ["尺寸", `${job.width}×${job.height}`],
+    ["设定时长", clipTime(job.seconds)], ["实际时长", playable && actual],
+    ["生成耗时", job.took_s != null && span(job.took_s, true)], ["提交时间", madeAt(job)],
+    ["谁做的", !job.mine && job.owner]].filter(([, v]) => v);
+  if (job.refs) facts.splice(2, 0, ["参考图", el("span", { className: "used" }, ...Array.from({ length: job.refs }, (_, i) =>
     el("img", { src: media(job, `ref/${i + 1}`), alt: `参考图${i + 1}`, title: `参考图${i + 1}` })))]);
   const acts = el("div", { className: "acts" });
   if (playable) acts.append(el("a", { className: "main", href: media(job, "video") + "?download=1", download: job.filename }, icon("down"), "下载视频"));

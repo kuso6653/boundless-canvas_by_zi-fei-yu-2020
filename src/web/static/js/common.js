@@ -493,6 +493,10 @@ function generationNote(ratio, copies = 1) {
 
 let loud = false;           // 用户开过声音，后面的作品就带声音放
 
+const validDuration = (n) => Number.isFinite(n) && n > 0;
+const clipTime = (s) => `${Number(s.toFixed(2))} 秒`;
+const playedPercent = (v) => validDuration(v.duration) ? Math.min(100, v.currentTime / v.duration * 100) : 0;
+
 function player(src, poster, { silent, origin, once, wait } = {}) {
   const video = el("video", { src, poster, loop: !once, playsInline: true, preload: "auto", muted: !loud || !!silent });
   const box = el("div", { className: "player still" }, video);
@@ -505,10 +509,11 @@ function player(src, poster, { silent, origin, once, wait } = {}) {
   const toggle = () => (video.paused ? video.play().catch(() => {}) : video.pause());
   const sound = (on) => { loud = on; video.muted = !on; };
   const paint = () => {
-    const at = video.duration ? (video.currentTime / video.duration) * 100 : 0;
+    const at = playedPercent(video);
+    seek.disabled = !validDuration(video.duration);
     seek.value = at;
     seek.style.setProperty("--at", at);
-    time.textContent = `${video.currentTime.toFixed(1)} / ${(video.duration || 5).toFixed(1)} 秒`;
+    time.textContent = `${video.currentTime.toFixed(1)} / ${seek.disabled ? "--" : video.duration.toFixed(1)} 秒`;
   };
   const dress = () => {
     box.classList.toggle("still", video.paused);
@@ -518,8 +523,7 @@ function player(src, poster, { silent, origin, once, wait } = {}) {
     mute.ariaLabel = mute.title = video.muted ? "打开声音" : "静音";
     hear.hidden = !video.muted || !!silent;
   };
-  video.addEventListener("timeupdate", paint);
-  video.addEventListener("loadedmetadata", paint);
+  for (const kind of ["timeupdate", "loadedmetadata", "durationchange", "emptied"]) video.addEventListener(kind, paint);
   for (const kind of ["play", "pause", "volumechange"]) video.addEventListener(kind, dress);
   video.addEventListener("click", toggle);
   play.addEventListener("click", toggle);
@@ -530,7 +534,9 @@ function player(src, poster, { silent, origin, once, wait } = {}) {
     else if (box.requestFullscreen) box.requestFullscreen().catch(() => {});
     else video.webkitEnterFullscreen?.();       // 苹果手机只能让视频自己全屏
   });
-  seek.addEventListener("input", () => { video.currentTime = (seek.value / 100) * (video.duration || 0); });
+  seek.addEventListener("input", () => {
+    if (validDuration(video.duration)) video.currentTime = (seek.value / 100) * video.duration;
+  });
   if (origin) box.append(el("figure", { className: "origin" }, el("img", { src: poster, alt: "" }), el("figcaption", { textContent: "原来只是这张照片" })));
   box.append(hear, el("div", { className: "controls" }, play, seek, time, mute, full));
   dress();
