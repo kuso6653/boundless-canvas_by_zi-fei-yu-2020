@@ -97,17 +97,23 @@ jobs:
               echo "docker pull $IMAGE:${tag#v}"
               echo '```'
               echo
-              echo "[部署说明]($GITHUB_SERVER_URL/$GITHUB_REPOSITORY/blob/$tag/deploy/README.md)"
+              links="[部署说明]($GITHUB_SERVER_URL/$GITHUB_REPOSITORY/blob/$tag/deploy/README.md)"
               if [[ -n "$previous" ]]; then
-                echo " · [完整改动]($GITHUB_SERVER_URL/$GITHUB_REPOSITORY/compare/$previous...$tag)"
+                links+="　[完整改动]($GITHUB_SERVER_URL/$GITHUB_REPOSITORY/compare/$previous...$tag)"
               fi
+              echo "$links"
             } > "$notes"
             gh release create "$tag" --verify-tag --title "h3-video $tag" --notes-file "$notes"
           }
 
-          # 首版只发布了镜像和标签，首次升级时补齐发布记录。
-          if [[ "$TAG" == v0.0.2 ]] && git rev-parse --verify --quiet refs/tags/v0.0.1 >/dev/null; then
-            publish v0.0.1
+          # 仅修正上一版的链接排版，保留其余发布说明。
+          if [[ "$TAG" == v0.0.3 && "$GITHUB_REPOSITORY" == zi-fei-yu-2020/h3-video ]]; then
+            old="$RUNNER_TEMP/v0.0.2.md"
+            gh release view v0.0.2 --json body --jq .body > "$old"
+            sed -E '/^\[部署说明\]/ { N; s/\)[[:space:]]+· (\[完整改动\])/)　\1/; }' "$old" > "$old.new"
+            if ! cmp -s "$old" "$old.new"; then
+              gh release edit v0.0.2 --notes-file "$old.new"
+            fi
           fi
           publish "$TAG"
 
