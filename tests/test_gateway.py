@@ -5,6 +5,7 @@
 import base64
 import io
 import json
+import re
 import secrets
 import sys
 import threading
@@ -168,6 +169,30 @@ def test_everything_needs_login(world):
     assert c.post(f"/api/jobs/{mine}/cancel").status_code == 401
     for path in ("/docs", "/openapi.json", "/redoc", "/static/../gateway.py", "/static/%2e%2e/index.html"):
         assert c.get(path).status_code == 404, path
+
+
+def test_page_assets_follow_content_changes(world, tmp_path, monkeypatch):
+    w = world()
+    admin = w.client("管理员")
+    for client, path in [(w.client(), "/login"), *((admin, p) for p in ("/", "/board", "/my-config", "/admin", "/admin/users"))]:
+        page = client.get(path)
+        assert page.status_code == 200 and page.headers["cache-control"] == "no-store"
+        urls = re.findall(r'(?:src|href)="(/static/[^"#]+)', page.text)
+        assets = {u for u in urls if u.split("?")[0].endswith((".js", ".css", ".svg"))}
+        assert any("/js/" in u for u in assets)
+        for url in assets:
+            assert "?v=" in url and client.get(url).status_code == 200, url
+
+    # 同一个浏览器已缓存旧脚本。修改内容但保留文件名和长度，刷新必须用新地址。
+    monkeypatch.setattr(g, "WEB", tmp_path)
+    script = tmp_path / "static" / "app.js"
+    script.parent.mkdir()
+    (tmp_path / "index.html").write_text('<script src="/static/app.js"></script>')
+    script.write_text("old")
+    old = admin.get("/").text
+    assert admin.get("/").text == old
+    script.write_text("new")
+    assert admin.get("/").text != old
 
 
 def test_login_cookie_and_wrong_password(world):

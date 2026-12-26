@@ -31,7 +31,7 @@ from datetime import datetime
 from pathlib import Path
 
 from fastapi import Depends, FastAPI, Request
-from fastapi.responses import FileResponse, JSONResponse, RedirectResponse
+from fastapi.responses import FileResponse, HTMLResponse, JSONResponse, RedirectResponse
 from fastapi.staticfiles import StaticFiles
 from PIL import Image, ImageOps
 from starlette.concurrency import run_in_threadpool
@@ -1472,6 +1472,25 @@ def make_backend(settings):
     raise SystemExit("H3_BACKEND 只能是 colab、comfy 或 mock")
 
 
+# HTML 每次重新取，脚本、样式和图标可能被浏览器或 CDN 缓存数小时。
+# 只处理项目自带的静态路径，保留 SVG 引用末尾的 #符号名。
+_ASSET = re.compile(r'(?P<attr>(?:src|href)=")(?P<url>/static/[\w/-]+\.(?:css|js|svg))(?=["#])')
+
+
+def web_page(name):
+    versions = {}
+
+    def versioned(match):
+        url = match["url"]
+        if url not in versions:
+            content = (WEB / url.lstrip("/")).read_bytes()
+            versions[url] = hashlib.sha256(content).hexdigest()[:16]
+        return f'{match["attr"]}{url}?v={versions[url]}'
+
+    html = (WEB / name).read_text(encoding="utf-8")
+    return HTMLResponse(_ASSET.sub(versioned, html))
+
+
 def create_app(settings, backend=None, on_idle=None):
     settings.data.mkdir(parents=True, exist_ok=True)
     friends = Friends(settings.data / "friends.json")
@@ -1539,7 +1558,7 @@ def create_app(settings, backend=None, on_idle=None):
     def page(request, name):
         if not auth.verify(request.cookies.get(cookie)):
             return RedirectResponse("/login", 303)
-        return FileResponse(WEB / name)
+        return web_page(name)
 
     @app.get("/")
     def home(request: Request):
@@ -1561,13 +1580,13 @@ def create_app(settings, backend=None, on_idle=None):
             return RedirectResponse("/login", 303)
         if not user.admin:
             return RedirectResponse("/", 303)
-        return FileResponse(WEB / ("users.html" if request.url.path.endswith("/users") else "admin.html"))
+        return web_page("users.html" if request.url.path.endswith("/users") else "admin.html")
 
     @app.get("/login")
     def login_page(request: Request):
         if auth.verify(request.cookies.get(cookie)):
             return RedirectResponse("/", 303)
-        return FileResponse(WEB / "login.html")
+        return web_page("login.html")
 
     @app.post("/api/login")
     async def login(request: Request, _=Depends(same_site)):

@@ -19,18 +19,20 @@ function el(tag, props = {}, ...kids) {
   return node;
 }
 
+const iconSheet = document.querySelector('use[href^="/static/icons.svg"]')?.getAttribute("href").split("#")[0] || "/static/icons.svg";
+
 function icon(name) {
   const ns = "http://www.w3.org/2000/svg";
   const svg = document.createElementNS(ns, "svg");
   const use = document.createElementNS(ns, "use");
   svg.setAttribute("class", "icon");
   svg.setAttribute("aria-hidden", "true");
-  use.setAttribute("href", `/static/icons.svg#${name}`);
+  use.setAttribute("href", `${iconSheet}#${name}`);
   svg.append(use);
   return svg;
 }
 
-const swapIcon = (node, name) => node.querySelector("use").setAttribute("href", `/static/icons.svg#${name}`);
+const swapIcon = (node, name) => node.querySelector("use").setAttribute("href", `${iconSheet}#${name}`);
 const calmly = () => matchMedia("(prefers-reduced-motion: reduce)").matches;
 
 function span(seconds, exact) {
