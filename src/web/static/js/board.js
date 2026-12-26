@@ -160,6 +160,10 @@ async function poll() {
 // ---------- 视野 ----------
 
 function applyView() {
+  paintView();
+  placeDock();
+}
+function paintView() {
   const gap = 28 * view.k * (view.k < 0.3 ? 4 : view.k < 0.6 ? 2 : 1);
   $("space").style.backgroundSize = `${gap}px ${gap}px`;
   $("space").style.backgroundPosition = `${view.x}px ${view.y}px`;
@@ -167,7 +171,6 @@ function applyView() {
   $("world").classList.toggle("far", view.k < 0.62);      // 太小就看不清，干脆不显示
   $("world").style.setProperty("--steady", Math.min(3.2, Math.max(1, 1 / view.k)));     // 标签不跟着缩小
   $("zoom").textContent = `${Math.round(view.k * 100)}%`;
-  placeDock();
 }
 function toWorld(px, py) {
   const r = $("space").getBoundingClientRect();
@@ -413,7 +416,11 @@ function drawEdges() {
 function drawDock() {
   const dock = $("dock"), cards = chosenCards();
   dock.hidden = !cards.length || dragging;
-  if (!cards.length) { dock.dataset.key = ""; return; }
+  if (!cards.length) {
+    dock.dataset.key = "";
+    dock.replaceChildren();
+    return;
+  }
   const only = cards.length === 1 ? cards[0] : null;
   const key = cards.map((c) => `${c.id}${c.type === "video" ? `${jobOf(c)?.status}${jobOf(c)?.hold || ""}${jobOf(c)?.stopping || ""}${jobOf(c)?.sent || ""}` : ""}${board.story.includes(c.id)}`).join() +
     (only?.type === "image" ? `${state?.tiers.map((t) => t.id).join()}|${state?.use_gpu}|${channelList().map((c) => c.id + c.name).join()}` : "");
@@ -444,32 +451,36 @@ function placeDock() {
     return;
   }
   const l = b.l * view.k + view.x, t = b.t * view.k + view.y, right = b.r * view.k + view.x, foot = b.b * view.k + view.y;
-  // 优先贴着这张图，但不要压住别的卡片，不然面板把点击吃掉，视频点不开
-  const pad = 8;
-  const fit = ([x, y]) => [Math.min(o.r - w, Math.max(o.l, x)), Math.max(o.t, Math.min(o.b - h, y))];
-  const spots = [[(l + right) / 2 - w / 2, foot + 16], [right + 16, t], [l - 16 - w, t], [(l + right) / 2 - w / 2, t - 16 - h], [o.r - w, o.t]].map(fit);
-  const onOthers = (x, y, ww = w, hh = h) => board.cards.reduce((sum, c) => {
-    if (chosen.has(c.id)) return sum;
-    const s = boxOf(c), cx = c.x * view.k + view.x - pad, cy = c.y * view.k + view.y - pad;
-    const cw = s.w * view.k + pad * 2, ch = s.h * view.k + pad * 2;
-    return sum + Math.max(0, Math.min(x + ww, cx + cw) - Math.max(x, cx)) * Math.max(0, Math.min(y + hh, cy + ch) - Math.max(y, cy));
-  }, 0);
-  let [x, y] = spots.reduce((a, s) => (onOthers(...s) < onOthers(...a) ? s : a));
-  if (onOthers(x, y) > 0) {
-    // 四周都挨着别的卡片：收到画面右边，卡片缩进左边，避免面板把视频盖住
-    x = Math.max(o.l, o.r - w);
-    y = o.t;
-    const gap = 16, bb = bounds(board.cards);
-    const bw = Math.max(1, bb.r - bb.l), bh = Math.max(1, bb.b - bb.t);
-    const availL = o.l, availR = x - gap, availT = o.t, availB = o.b;
-    view.k = Math.max(0.12, Math.min(view.k, (availR - availL) / bw, (availB - availT) / bh, 1.4));
-    view.x = availL + (availR - availL - bw * view.k) / 2 - bb.l * view.k;
-    view.y = availT + (availB - availT - bh * view.k) / 2 - bb.t * view.k;
-    const gapPx = 28 * view.k * (view.k < 0.3 ? 4 : view.k < 0.6 ? 2 : 1);
-    $("space").style.backgroundSize = `${gapPx}px ${gapPx}px`;
-    $("space").style.backgroundPosition = `${view.x}px ${view.y}px`;
-    $("world").style.transform = `translate(${view.x}px, ${view.y}px) scale(${view.k})`;
-    $("zoom").textContent = `${Math.round(view.k * 100)}%`;
+  // 先试右、左、下、上，再试画布两侧。限制到窗口内后仍要检查原图。
+  const gap = 16, clamp = (v, min, max) => Math.max(min, Math.min(max, v));
+  const middle = (l + right - w) / 2;
+  const rects = board.cards.map((c) => {
+    const s = boxOf(c);
+    return { x: c.x * view.k + view.x, y: c.y * view.k + view.y, w: s.w * view.k, h: s.h * view.k };
+  });
+  const spots = [[right + gap, t], [l - gap - w, t], [middle, foot + gap], [middle, t - gap - h],
+    [o.r - w, t], [o.l, t]];
+  const free = spots.map(([x, y]) => ({ x: clamp(x, o.l, o.r - w), y: clamp(y, o.t, o.b - h), w, h }))
+    .find((spot) => !rects.some((r) => hits(spot, r, 8)));
+  let x = free?.x, y = free?.y;
+  if (!free) {
+    // 面板靠边时给这一排可见卡片留空间，不因远处卡片把整张画布缩小。
+    const onRight = o.r - right >= l - o.l;
+    x = onRight ? o.r - w : o.l;
+    y = clamp(t, o.t, o.b - h);
+    const leftEdge = onRight ? o.l : x + w + gap;
+    const rightEdge = onRight ? x - gap : o.r;
+    const row = { x: o.l, y: t, w: o.r - o.l, h: foot - t };
+    const group = bounds(board.cards.filter((c, i) => chosen.has(c.id) || hits(rects[i], row, 0)));
+    const available = rightEdge - leftEdge;
+    const fit = available / (group.r - group.l);
+    // 窄窗口仍要看得清原图；拖动视野时不强制整排归位。
+    const focus = fit >= 0.6 && act?.kind !== "pan" ? group : b;
+    const k = Math.max(0.12, Math.min(view.k, available / (focus.r - focus.l)));
+    view.x = clamp(l - b.l * k, leftEdge - focus.l * k, rightEdge - focus.r * k);
+    view.y = t - b.t * k;
+    view.k = k;
+    paintView();
   }
   dock.style.transform = `translate(${Math.round(x)}px, ${Math.round(y)}px)`;
 }
@@ -537,7 +548,13 @@ function dockWrite(dock, c) {
   const go = button("生成", () => (tally(ask, much) ? generate(c, ask.value.trim(), copies) : ask.focus()), "", "main");
   go.id = "go";
   go.title = "快捷键 Ctrl+Enter";
-  dock.append(el("div", { className: "setting" }, el("strong", {}, "视频时长"), el("div", { id: "dock-length" })),
+  const close = el("button", { type: "button", className: "dock-close", ariaLabel: "关闭生成面板", title: "收起（Esc）" }, icon("x"));
+  close.addEventListener("click", () => {
+    choose([]);
+    tabbing = false;
+    nodes.get(c.id)?.focus({ preventScroll: true });
+  });
+  dock.append(el("div", { className: "setting" }, el("strong", {}, "视频时长"), el("div", { id: "dock-length" }), close),
     ask, much, refs,
     ...(engines.length ? [el("fieldset", { className: "tiers engines", ariaLabel: "用哪边生成" }, ...engines)] : []),
     el("div", { id: "dock-size", className: "setting", hidden: true }), modes,
@@ -574,7 +591,7 @@ function dockEstimate(c) {
   }, eased && !tierPicked, misses > 1);
   $("dock").querySelectorAll(".engines input").forEach((r) => { r.checked = r.value === engine; });
   $("go").textContent = goText();
-  $("go").disabled = misses > 1 || !canSubmit();
+  $("go").disabled = misses > 1 || !canSubmit() || [...batches].some((b) => b.sending && b.source === c.id);
   if (!validEngine(engine)) {
     $("cost").replaceChildren(el("a", { href: "/my-config", textContent: "前往我的配置，选择出片方式" }));
     return;
@@ -648,9 +665,10 @@ function choose(ids, focusAsk) {
   if (focusAsk && $("ask")) $("ask").focus({ preventScroll: true });
 }
 
-async function addVideo(id, from) {
+async function addVideo(id, from, boardId) {
   // 先拿到任务的尺寸再摆，卡片大小才对
   const got = await get("/api/state");
+  if (board.id !== boardId || !card(from.id)) return null;
   const j = got.jobs.find((x) => x.id === id);
   if (j) jobs.set(id, j);
   const c = { id: newId(), type: "video", job: id, from: from?.id || null, x: 0, y: 0 };
@@ -679,20 +697,31 @@ function showCompleted() {
 
 async function generate(c, prompt, count) {
   if (!prompt) { $("ask").focus(); throw new Error("请写一句想让它怎么动。"); }
+  const go = $("go");
+  const boardId = board.id;
+  const form = new FormData();
+  form.append("from_asset", c.asset);
+  form.append("prompt", prompt);
+  form.append("tier", tier);
+  form.append("seconds", secs);
+  appendEngine(form);
+  appendSize(form);
+  for (const r of cardRefs.get(c.id) || []) form.append("ref", r.blob, "ref");
   const made = [];
   const batch = { source: c.id, prompt, ids: [], sending: true };
   batches.add(batch);
   for (let i = 0; i < count; i++) {
-    const form = new FormData();
-    form.append("from_asset", c.asset);
-    form.append("prompt", prompt);
-    form.append("tier", tier);
-    form.append("seconds", secs);
-    appendEngine(form);
-    appendSize(form);
-    for (const r of cardRefs.get(c.id) || []) form.append("ref", r.blob, "ref");
     try {
-      made.push(await addVideo((await send("/api/jobs", form)).id, c));
+      const { id } = await send("/api/jobs", form);
+      // 只收起提交时的面板，保留等待响应期间新打开的面板和草稿。
+      if (!i && go === $("go") && !batch.edited) choose([]);
+      const added = await addVideo(id, c, boardId);
+      if (!added) {
+        batches.delete(batch);
+        toast("任务已提交，完成后可从「加作品」中选择。");
+        return;
+      }
+      made.push(added);
     } catch (e) {
       if (!i) { batches.delete(batch); throw e; }
       toast(`只提交了 ${i} 个版本：${e.message}`);
@@ -701,7 +730,7 @@ async function generate(c, prompt, count) {
   }
   batch.ids = made.map((m) => m.id);
   batch.sending = false;
-  if (made.every((m) => card(m.id)) && card(c.id)) reveal(card(c.id), ...made);
+  if (!chosen.size && made.every((m) => card(m.id)) && card(c.id)) reveal(card(c.id), ...made);
   await poll();
 }
 
@@ -817,11 +846,15 @@ function drawWorks() {
     const node = el("button", { type: "button", title: j.prompt }, el("img", { src: media(j, "frame"), alt: j.prompt.slice(0, 60) }));
     node.style.setProperty("--ratio", j.width / j.height);
     node.addEventListener("click", () => {
+      toggleWorks(false);
       jobs.set(j.id, j);
       const r = $("space").getBoundingClientRect(), at = toWorld(r.left + r.width / 2, r.top + r.height / 3);
       const c = { id: newId(), type: "video", job: j.id, from: null, x: 0, y: 0 };
       change(() => { board.cards.push(c); freeSpot(c, at.x - boxOf(c).w / 2, at.y); });
       reveal(c);
+      const added = nodes.get(c.id);
+      added.classList.add("just-added");
+      setTimeout(() => added.classList.remove("just-added"), 1400);
     });
     return node;
   }) : [el("p", { textContent: "没有别的作品可放了。" })]));
@@ -1149,6 +1182,7 @@ addEventListener("paste", (e) => {
 addEventListener("keydown", (e) => { tabbing = e.key === "Tab"; }, true);
 addEventListener("pointerdown", (e) => {
   tabbing = false;
+  if (!$("works").hidden && !e.target.closest("#works, #open-works, #start-works")) toggleWorks(false);
   for (const id of ["menu", "keys"]) if (!$(id).contains(e.target)) $(id).open = false;      // 点别处就收起
 }, true);
 addEventListener("keydown", (e) => {
@@ -1191,7 +1225,7 @@ function toggleWorks(open) {
   if (open) { chosen.clear(); render(); }
 }
 $("works-close").addEventListener("click", () => { toggleWorks(false); $("open-works").focus(); });
-$("start-works").addEventListener("click", () => toggleWorks(true));
+$("start-works").addEventListener("click", () => toggleWorks($("works").hidden));
 $("zoom-in").addEventListener("click", () => zoomBy(1.25));
 $("zoom-out").addEventListener("click", () => zoomBy(0.8));
 $("zoom").addEventListener("click", () => zoomBy(0));
