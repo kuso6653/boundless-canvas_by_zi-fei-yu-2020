@@ -14,8 +14,9 @@ html:has(.view[open]) { overflow: hidden; scrollbar-gutter: auto; }
 .make { grid-area: make; position: sticky; top: 68px; align-self: start; display: flex; flex-direction: column; gap: 12px; height: calc(100dvh - 88px); padding: 18px 20px 0; border-radius: var(--r-l); background: var(--panel); box-shadow: var(--shade); overflow-y: auto; scrollbar-width: thin; scrollbar-color: var(--well) transparent; }
 .make > * { flex: none; min-width: 0; }
 .make h2 { font-size: var(--t-l); white-space: nowrap; }
-.top { display: flex; align-items: center; justify-content: space-between; gap: 12px; }
-.top .seg { padding: 3px; }
+.top { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 12px; }
+.top .long { max-width: 100%; }
+.top .seg { min-inline-size: 0; flex-wrap: wrap; padding: 3px; }
 .top .seg label { min-width: 58px; height: 30px; }
 
 .make > .photo { position: relative; flex: 4 1 200px; min-height: 172px; max-height: 440px; }
@@ -78,6 +79,13 @@ html:has(.view[open]) { overflow: hidden; scrollbar-gutter: auto; }
 .make .tier time { margin: 0; font-size: var(--t-xs); }
 .make .tier span { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
 .quality .fact { margin-top: 6px; min-height: 21px; }
+.make .tier time:empty { display: none; }
+/* 用哪边生成：一行小按钮，多了这一行时放图区让出高度，不让整栏滚动 */
+.make .engines .tier { padding: 5px 12px; }
+.make .engines .tier strong { max-width: 100%; overflow: hidden; font-size: var(--t-s); text-overflow: ellipsis; }
+.make:has(.by:not([hidden])) { gap: 10px; }
+.make:has(.by:not([hidden])) > .photo { min-height: 124px; }
+.make:has(.by:not([hidden])) .put .icon { width: 30px; height: 30px; margin-bottom: 2px; }
 
 
 /* 窗口矮的时候左栏自己滚动，开始按钮始终留在底部 */

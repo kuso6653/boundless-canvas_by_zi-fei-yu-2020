@@ -70,7 +70,7 @@ class World:
         self.path = tmp / "config.json"
         self.users = users or [{"name": "管理员", "admin": True, "daily": None}, {"name": "小明"}, {"name": "小红"}]
         for u in self.users:
-            u.setdefault("code", secrets.token_urlsafe(12))
+            u.setdefault("password", secrets.token_urlsafe(12))
         self.extra = {}
         self.write()
         self.settings = g.Settings(config=self.path, data=tmp / "data", **settings)
@@ -89,15 +89,15 @@ class World:
     def reload(self):
         self.studio.config._checked = 0
 
-    def code(self, name):
-        return next(u["code"] for u in self.users if u["name"] == name)
+    def password(self, name):
+        return next(u["password"] for u in self.users if u["name"] == name)
 
     def client(self, name=None, **headers):
         # 不用 with：后台线程由 World 自己启动
         c = TestClient(self.app, base_url="https://testserver", headers=headers, follow_redirects=False,
                        raise_server_exceptions=False)
         if name:
-            r = c.post("/api/login", json={"code": self.code(name)}, headers=WRITE)
+            r = c.post("/api/login", json={"name": name, "password": self.password(name)}, headers=WRITE)
             assert r.status_code == 200, r.text
             c.headers["X-CSRF-Token"] = c.get("/api/state").json()["me"]["csrf"]
         return c
@@ -157,7 +157,7 @@ def test_everything_needs_login(world):
     c = w.client()
     assert c.get("/health").json() == {"ok": True}
     assert c.get("/login").status_code == 200
-    for name in ("app.js", "app.css", "login.js", "icon.svg"):
+    for name in ("js/app.js", "css/app.css", "js/login.js", "icon.svg"):
         assert c.get(f"/static/{name}").status_code == 200
     assert c.get("/").headers["location"] == "/login"
     for path in ("/api/state", *(f"/api/jobs/{mine}/{k}" for k in ("video", "image", "frame"))):
@@ -170,14 +170,16 @@ def test_everything_needs_login(world):
         assert c.get(path).status_code == 404, path
 
 
-def test_login_cookie_and_wrong_code(world):
+def test_login_cookie_and_wrong_password(world):
     w = world()
     c = w.client()
-    r = c.post("/api/login", json={"code": "not-the-code"}, headers=WRITE)
+    r = c.post("/api/login", json={"name": "小明", "password": "wrong-password"}, headers=WRITE)
     assert r.status_code == 401 and "set-cookie" not in r.headers
-    for bad in ({}, [], {"code": 5}, {"code": None}):
+    for bad in ({}, [], {"password": w.password("管理员")}, {"name": "小明", "password": 5},
+                {"name": "小明", "password": None}, {"name": "", "password": w.password("小明")},
+                {"code": w.password("管理员")}, {"name": "小明", "code": w.password("小明")}):
         assert c.post("/api/login", json=bad, headers=WRITE).status_code == 400, bad
-    r = c.post("/api/login", json={"code": w.code("小明")}, headers=WRITE)
+    r = c.post("/api/login", json={"name": "小明", "password": w.password("小明")}, headers=WRITE)
     flags = r.headers["set-cookie"].lower()
     assert flags.startswith("__host-h3_session=") and all(f in flags for f in ("httponly", "secure", "samesite=lax"))
     assert c.get("/").status_code == 200 and c.get("/login").headers["location"] == "/"
@@ -196,46 +198,46 @@ def test_forged_and_expired_cookie(world, monkeypatch):
     assert c.get("/api/state").status_code == 401
 
 
-def test_disable_and_change_code_take_effect_at_once(world):
+def test_disable_and_change_password_take_effect_at_once(world):
     w = world()
     c, d = w.client("小明"), w.client("小红")
     w.users[1]["disabled"] = True
-    w.users[2]["code"] = secrets.token_urlsafe(12)
+    w.users[2]["password"] = secrets.token_urlsafe(12)
     w.write()
     w.reload()
     assert c.get("/api/state").status_code == d.get("/api/state").status_code == 401
-    assert w.client().post("/api/login", json={"code": w.code("小明")}, headers=WRITE).status_code == 401
+    assert w.client().post("/api/login", json={"name": "小明", "password": w.password("小明")}, headers=WRITE).status_code == 401
     w.client("小红")
     w.path.write_text("{坏的", encoding="utf-8")      # 写坏时沿用上一份
     w.reload()
     w.client("小红")
 
 
-def wrong_codes(w, n, **headers):
+def wrong_passwords(w, n, **headers):
     c = w.client()
-    return [c.post("/api/login", json={"code": "wrong-code"}, headers={**WRITE, **{k.replace("_", "-"): v for k, v in headers.items()}}).status_code
+    return [c.post("/api/login", json={"name": "小明", "password": "wrong-password"}, headers={**WRITE, **{k.replace("_", "-"): v for k, v in headers.items()}}).status_code
             for _ in range(n)]
 
 
 def test_login_limit_ignores_headers_by_default(world):
     w = world()
     # 没指定可信请求头：谁都能伪造的头一律不看，全算在连接地址上
-    got = [wrong_codes(w, 1, CF_Connecting_IP=f"8.8.8.{i}", X_Forwarded_For=f"1.1.1.{i}", X_Real_IP=f"2.2.2.{i}")[0] for i in range(21)]
+    got = [wrong_passwords(w, 1, CF_Connecting_IP=f"8.8.8.{i}", X_Forwarded_For=f"1.1.1.{i}", X_Real_IP=f"2.2.2.{i}")[0] for i in range(21)]
     assert got == [401] * 20 + [429]
-    r = w.client().post("/api/login", json={"code": w.code("小明")}, headers=WRITE)
-    assert r.status_code == 429 and int(r.headers["retry-after"]) > 0     # 锁住时对的口令也不行
+    r = w.client().post("/api/login", json={"name": "小明", "password": w.password("小明")}, headers=WRITE)
+    assert r.status_code == 429 and int(r.headers["retry-after"]) > 0     # 锁住时对的密码也不行
 
 
 def test_login_limit_with_trusted_header(world):
     w = world(client_ip_header="x-real-ip")
-    assert wrong_codes(w, 7, X_Real_IP="1.1.1.1") == [401] * 6 + [429]
-    assert wrong_codes(w, 1, X_Real_IP="1.1.1.1", CF_Connecting_IP="5.5.5.5", X_Forwarded_For="6.6.6.6") == [429]
+    assert wrong_passwords(w, 7, X_Real_IP="1.1.1.1") == [401] * 6 + [429]
+    assert wrong_passwords(w, 1, X_Real_IP="1.1.1.1", CF_Connecting_IP="5.5.5.5", X_Forwarded_For="6.6.6.6") == [429]
     w.client("小明", **{"X-Real-IP": "2.2.2.2"})                              # 别人不受影响
     # 代理是往后追加的话，只认最后一段；IPv6 按 /64 算同一个来源
-    assert wrong_codes(w, 1, X_Real_IP="9.9.9.9, 1.1.1.1") == [429]
-    got = [wrong_codes(w, 1, X_Real_IP=f"2001:db8:0:1::{i}")[0] for i in range(7)]
+    assert wrong_passwords(w, 1, X_Real_IP="9.9.9.9, 1.1.1.1") == [429]
+    got = [wrong_passwords(w, 1, X_Real_IP=f"2001:db8:0:1::{i}")[0] for i in range(7)]
     assert got == [401] * 6 + [429]
-    got = [wrong_codes(w, 1, X_Real_IP=f"8.8.8.{i}")[0] for i in range(32)]     # 不停换来源：被总上限拦下
+    got = [wrong_passwords(w, 1, X_Real_IP=f"8.8.8.{i}")[0] for i in range(32)]     # 不停换来源：被总上限拦下
     assert got == [401] * 28 + [429] * 4
     env = {"H3_CONFIG": "a", "H3_DATA": "b"}
     assert g.Settings.from_env(env).client_ip_header == ""
@@ -245,7 +247,7 @@ def test_login_limit_with_trusted_header(world):
 def test_logged_in_user_not_hurt_by_lockout(world):
     w = world()
     c = w.client("小明")
-    wrong_codes(w, 45)
+    wrong_passwords(w, 45)
     assert c.get("/api/state").status_code == 200
 
 
@@ -259,7 +261,7 @@ def test_csrf(world):
     c.headers["X-CSRF-Token"] = good
     r = c.post("/api/jobs", data={"prompt": "x"}, headers={"Sec-Fetch-Site": "cross-site"})
     assert r.status_code == 403
-    assert w.client().post("/api/login", json={"code": w.code("小明")}).status_code == 403
+    assert w.client().post("/api/login", json={"name": "小明", "password": w.password("小明")}).status_code == 403
     assert c.post("/api/logout", headers={"X-CSRF-Token": "bad"}).status_code == 403
     submit(c)
     assert c.post("/api/logout").status_code == 200 and c.get("/api/state").status_code == 401
@@ -284,7 +286,7 @@ def test_only_own_jobs_unless_admin(world):
 
 def test_security_headers(world):
     w = world()
-    for r in (w.client().get("/login"), w.client().get("/api/state"), w.client("小明").get("/"), w.client().get("/static/app.js")):
+    for r in (w.client().get("/login"), w.client().get("/api/state"), w.client("小明").get("/"), w.client().get("/static/js/app.js")):
         csp = r.headers["content-security-policy"]
         assert "frame-ancestors 'none'" in csp and "script-src 'self'" in csp and "unsafe" not in csp
         assert r.headers["x-content-type-options"] == "nosniff" and r.headers["x-frame-options"] == "DENY"
@@ -895,14 +897,14 @@ def test_idle_shutdown(world, tmp_path):
 def test_config_rejects_weak_or_duplicate(tmp_path):
     path = tmp_path / "c.json"
     good = secrets.token_urlsafe(9)
-    for users in ([], [{"name": "a", "code": "short"}], [{"name": "a", "code": "请改成随机口令请改"}],
-                  [{"name": "a", "code": good}, {"name": "b", "code": good}],
-                  [{"name": "a", "code": good}, {"name": "a", "code": good + "1"}]):
+    for users in ([], [{"name": "a", "password": "short"}], [{"name": "a", "password": "请改成随机密码请改"}],
+                  [{"name": "a", "code": good}], [{"name": "a", "password": " " * 8}],
+                  [{"name": "a", "password": good}, {"name": "a", "password": good + "1"}]):
         path.write_text(json.dumps({"users": users}), encoding="utf-8")
         with pytest.raises(ValueError):
             g.Config(path)
-    example = Path(g.__file__).resolve().parent.parent / "gateway_config.example.json"
-    with pytest.raises(ValueError):             # 示例配置不改口令就启动不了
+    example = Path(g.__file__).resolve().parent.parent / "deploy" / "gateway_config.example.json"
+    with pytest.raises(ValueError):             # 示例配置不改密码就启动不了
         g.Config(example)
 
 
@@ -910,11 +912,11 @@ def test_no_secrets_in_log(world, caplog):
     w = world()
     caplog.set_level("DEBUG")
     c = w.client("小明")
-    w.client().post("/api/login", json={"code": "typed-by-mistake"}, headers=WRITE)
+    w.client().post("/api/login", json={"name": "小明", "password": "typed-by-mistake"}, headers=WRITE)
     finished(c, submit(c))
     text = caplog.text
     assert "小明" in text
-    for secret in (w.code("小明"), "typed-by-mistake", *c.cookies.values(), c.headers["X-CSRF-Token"]):
+    for secret in (w.password("小明"), "typed-by-mistake", *c.cookies.values(), c.headers["X-CSRF-Token"]):
         assert secret not in text
 
 

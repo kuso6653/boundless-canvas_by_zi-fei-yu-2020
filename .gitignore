@@ -13,3 +13,5 @@ colab-token.json
 *.part
 .idea/
 .vscode/
+personal.key
+personal-channels.json

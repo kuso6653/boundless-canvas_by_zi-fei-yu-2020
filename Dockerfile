@@ -6,7 +6,7 @@ COPY requirements.txt requirements-colab.txt ./
 RUN pip install --no-cache-dir -r requirements.txt -r requirements-colab.txt
 
 COPY src ./src
-COPY gateway_config.example.json ./gateway_config.example.json
+COPY deploy/gateway_config.example.json ./gateway_config.example.json
 
 ENV PYTHONUNBUFFERED=1 \
     PYTHONDONTWRITEBYTECODE=1 \

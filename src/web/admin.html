@@ -4,61 +4,80 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <meta name="color-scheme" content="light dark">
-<meta name="description" content="管理显卡、朋友和外部视频接口。">
+<meta name="description" content="管理显卡、用户和外部视频接口。">
 <title>管理 - 让图动起来</title>
 <link rel="icon" href="/static/icon.svg" type="image/svg+xml">
 <link rel="stylesheet" href="/static/font/font.css">
-<link rel="stylesheet" href="/static/base.css">
-<link rel="stylesheet" href="/static/friends.css">
-<link rel="stylesheet" href="/static/admin.css">
-<script src="/static/common.js" defer></script>
-<script src="/static/friends.js" defer></script>
-<script src="/static/admin.js" defer></script>
+<link rel="stylesheet" href="/static/css/base.css">
+<link rel="stylesheet" href="/static/css/admin.css">
+<script src="/static/js/common.js" defer></script>
+<script src="/static/js/admin.js" defer></script>
 </head>
 <body>
 <header class="bar">
   <a class="brand" href="/"><img src="/static/icon.svg" alt="">让图动起来</a>
-  <nav class="tabs" aria-label="页面"><a href="/">创作</a><a href="/board">画布</a><a href="/admin" aria-current="page">管理</a></nav>
+  <nav class="tabs" aria-label="页面"><a href="/">创作</a><a href="/board">画布</a><a href="/my-config">我的配置</a><a href="/admin" aria-current="page">管理</a></nav>
   <div class="gpu" id="gpu" role="group" aria-label="显卡" hidden></div>
-  <button type="button" class="quiet" id="friends" hidden>邀请朋友</button>
+  <a class="quiet people-link" href="/admin/users">用户管理</a>
   <span id="me"></span>
   <button type="button" class="quiet" id="logout">退出</button>
 </header>
 
 <main class="admin">
+  <h1 class="sr">管理</h1>
   <p class="notice" id="offline" role="status" hidden></p>
+  <p class="notice oops" id="problem" role="alert" hidden></p>
 
-  <section aria-labelledby="channel-title">
-    <h1 id="channel-title">怎么出片</h1>
-    <label class="check"><input type="checkbox" id="use-gpu">使用显卡。关掉就只走下面的接口，提交后直接开始，不排队</label>
-    <p class="fact" id="mode-note"></p>
-    <h2>视频接口</h2>
-    <p class="lead">填地址和密钥。密钥只存在这台服务器上，普通用户看不到，也看不到显卡状态。</p>
-    <form id="channel-new">
-      <label>名称<input name="name" required maxlength="40" placeholder="例如：公司的视频网关"></label>
-      <label>地址<input name="base_url" type="url" required placeholder="https://api.example.com" inputmode="url" autocomplete="off"></label>
-      <label>密钥<input name="api_key" type="password" required minlength="8" autocomplete="off"></label>
-      <label>模型名<span>可选，发给对方的 model</span><input name="model" maxlength="80" placeholder="留空就不传" autocomplete="off"></label>
-      <label>密钥放在<select name="auth"><option value="bearer">Authorization: Bearer</option><option value="x-api-key">X-API-Key</option></select></label>
-      <label class="check"><input name="enabled" type="checkbox" checked>启用，创作时可以选</label>
-      <div class="row">
-        <button type="submit" class="main">添加接口</button>
-        <p class="problem" id="problem" role="alert" hidden></p>
-      </div>
-    </form>
-    <div id="channel-list"></div>
+  <dl class="stats" id="stats" aria-label="概况"></dl>
+
+  <section class="card channels" aria-labelledby="channel-title">
+    <header>
+      <div><h2 id="channel-title">视频接口</h2><p>填好地址和密钥，已授权的用户就能选。密钥只存在这台服务器上，别人看不到。</p></div>
+      <button type="button" class="main" id="channel-add">添加接口</button>
+    </header>
+    <div id="channel-list" class="table"></div>
   </section>
 
-  <section aria-labelledby="friend-title">
-    <h2 id="friend-title">朋友</h2>
-    <p class="lead">邀请链接、每天条数、停用和换口令。</p>
-    <p class="fact">点右上角的「邀请朋友」。</p>
-  </section>
+  <aside class="side">
+    <section class="card" aria-labelledby="mode-title">
+      <header><h2 id="mode-title">怎么出片</h2></header>
+      <label class="switch wide"><span>使用显卡</span><input type="checkbox" role="switch" id="use-gpu" disabled></label>
+      <p class="fact" id="mode-note"></p>
+      <label class="switch wide personal-switch"><span>允许用户自配接口</span><input type="checkbox" role="switch" id="allow-personal" aria-describedby="personal-note" disabled></label>
+      <p class="fact" id="personal-note"></p>
+    </section>
+    <section class="card" aria-labelledby="member-title">
+      <header><h2 id="member-title">用户</h2><a class="calm small" href="/admin/users">用户管理</a></header>
+      <div id="member-list"></div>
+    </section>
+  </aside>
 
-  <section aria-labelledby="job-title">
-    <h2 id="job-title">大家的任务</h2>
-    <div id="jobs"></div>
+  <section class="card tasks" aria-labelledby="job-title">
+    <header>
+      <h2 id="job-title">大家的任务</h2>
+      <fieldset class="seg" id="job-filter"><legend class="sr">看哪些</legend></fieldset>
+      <label class="who-pick"><span class="sr">谁做的</span><select id="job-owner"></select></label>
+    </header>
+    <div id="jobs" class="table"></div>
   </section>
 </main>
+
+<dialog class="sheet" id="channel-sheet" aria-labelledby="sheet-title">
+  <form id="channel-form" method="dialog" novalidate>
+    <header><h2 id="sheet-title">添加接口</h2><button type="button" class="quiet" id="sheet-close" aria-label="关闭" title="关闭（Esc）"><svg class="icon" aria-hidden="true"><use href="/static/icons.svg#x"></use></svg></button></header>
+    <div class="fields">
+      <label class="full">地址<input type="url" name="base_url" required maxlength="300" placeholder="https://www.fastaitoken.com" inputmode="url" autocomplete="off" spellcheck="false"><small id="url-note"></small></label>
+      <label class="full">密钥<input type="password" name="api_key" maxlength="500" autocomplete="new-password" spellcheck="false"><small id="key-note"></small></label>
+      <label class="full">接口类型<select name="kind"><option value="gateway">视频网关（FastAIToken 这类）</option><option value="simple">自己写的服务（按本项目的约定）</option></select></label>
+      <label class="full" id="model-pick">模型<select name="model_pick"></select></label>
+      <label class="full" id="model-type">模型名<input type="text" name="model" maxlength="80" autocomplete="off" spellcheck="false"></label>
+      <small class="full" id="model-note"></small>
+      <label>显示名称<input type="text" name="name" required maxlength="40" placeholder="创作页上看到的名字" autocomplete="off"></label>
+      <label>密钥放在<select name="auth"><option value="bearer">Authorization: Bearer</option><option value="x-api-key">X-API-Key</option></select></label>
+    </div>
+    <p class="problem" id="sheet-problem" role="alert" hidden></p>
+    <footer><p class="fact">保存后会自动测一次连接，不花钱。</p><button type="submit" class="main" id="sheet-save">保存</button></footer>
+  </form>
+</dialog>
 </body>
 </html>

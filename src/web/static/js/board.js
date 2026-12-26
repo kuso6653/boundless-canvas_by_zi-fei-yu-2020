@@ -98,14 +98,23 @@ function change(edit, undoable = true) {
   saveTimer = setTimeout(save, 500);
 }
 
-async function save() {
+async function save(keepalive = false) {
   // 一次只发一个保存；发送期间又改了，就接着再存一次
   clearTimeout(saveTimer);
   if (saving) await saving;
   if (!dirty) return;
   const target = board;
   dirty = false;
-  saving = send(`/api/boards/${board.id}`, { rev: board.rev, name: board.name, cards: board.cards, story: board.story })
+  const path = `/api/boards/${board.id}`;
+  const body = { rev: board.rev, name: board.name, cards: board.cards, story: board.story };
+  const request = keepalive === true ? fetch(path, { method: "POST", keepalive: true,
+    headers: { "Content-Type": "application/json", "X-CSRF-Token": state.me.csrf }, body: JSON.stringify(body) })
+    .then(async (r) => {
+      const data = await r.json();
+      if (!r.ok) throw new Error(data.error || "画布保存失败。");
+      return data;
+    }) : send(path, body);
+  saving = request
     .then((r) => { target.rev = r.rev; })
     .catch(async (e) => {
       dirty = true;
@@ -277,9 +286,7 @@ function tidy() {
 
 function render() {
   const lost = misses > 1;
-  $("offline").hidden = !(lost || (state && (!state.online || gpuNote())));
-  $("offline").textContent = lost ? "连不上服务，正在自动重连，请检查一下网络。" : state?.online ? gpuNote() :
-    `${state?.offline_reason || "生成服务还没准备好，暂时不能生成。"}摆放和查看不受影响。`;
+  routeNotice($("offline"), lost);
   if (state) {
     $("me").textContent = state.me.name;
     drawGpu(poll, toast);
@@ -325,7 +332,7 @@ function drawCard(c) {
       node.style.setProperty("--done", Math.min(100, ((j.step + 1) / j.steps) * 100));
     }
   }
-  const mark = j.status === "running" ? (j.stopping ? "正在取消" : j.phase === "waiting_gpu" ? "正在等显卡" : `还要约 ${span(wait)}`) :
+  const mark = j.status === "running" ? (j.stopping ? "正在取消" : j.phase === "waiting_gpu" ? "正在等显卡" : j.remaining_s ? `还要约 ${span(wait)}` : "正在生成中") :
     j.status === "queued" ? (j.hold ? HOLD[j.hold].short : j.ahead ? `前面 ${j.ahead} 条` : left(j.wait_s || 0) > 20 ? "下一条就是" : "马上开始") :
     j.status === "failed" ? "没做成" : j.status === "cancelled" ? "已取消" : !j.video ? "文件不在了" : j.silent ? "没声音" : "";
   const tag = node.querySelector(".mark");
@@ -404,8 +411,8 @@ function drawDock() {
   dock.hidden = !cards.length || dragging;
   if (!cards.length) { dock.dataset.key = ""; return; }
   const only = cards.length === 1 ? cards[0] : null;
-  const key = cards.map((c) => `${c.id}${c.type === "video" ? `${jobOf(c)?.status}${jobOf(c)?.hold || ""}${jobOf(c)?.stopping || ""}` : ""}${board.story.includes(c.id)}`).join() +
-    (only?.type === "image" ? `${state?.tiers.map((t) => t.id).join()}|${channelList().map((c) => c.id).join()}` : "");
+  const key = cards.map((c) => `${c.id}${c.type === "video" ? `${jobOf(c)?.status}${jobOf(c)?.hold || ""}${jobOf(c)?.stopping || ""}${jobOf(c)?.sent || ""}` : ""}${board.story.includes(c.id)}`).join() +
+    (only?.type === "image" ? `${state?.tiers.map((t) => t.id).join()}|${state?.use_gpu}|${channelList().map((c) => c.id + c.name).join()}` : "");
   if (dock.dataset.key !== key) {
     dock.dataset.key = key;
     dock.className = "dock";
@@ -422,25 +429,84 @@ function placeDock() {
   const dock = $("dock");
   if (dock.hidden) return;
   const cards = chosenCards(), o = room();
+  const write = dock.classList.contains("write");
+  dock.style.maxHeight = write ? `${Math.floor(o.b - o.t)}px` : "";      // 窗口太矮就在面板里滚，不让下面的按钮被故事条盖住
   const b = bounds(cards), w = dock.offsetWidth, h = dock.offsetHeight;
   // 一排按钮固定在工具那一行的中间，免得盖住旁边的版本，放不下才往下挪一行；写要求的面板才跟着图片走
-  if (!dock.classList.contains("write")) {
+  if (!write) {
     const rail = $("tools").getBoundingClientRect(), from = $("adders").getBoundingClientRect().right + 12, to = rail.left - 12, mid = (innerWidth - w) / 2;
     const [x, y] = to - from >= w ? [Math.min(to - w, Math.max(from, mid)), rail.top] : [mid, rail.bottom + 8];
     dock.style.transform = `translate(${Math.round(x)}px, ${Math.round(y)}px)`;
     return;
   }
   const l = b.l * view.k + view.x, t = b.t * view.k + view.y, right = b.r * view.k + view.x, foot = b.b * view.k + view.y;
-  // 四边和右上角里挑一个盖住卡片最少的位置；盖住这张图自己最不划算
+  // 优先贴着这张图，但不要压住别的卡片，不然面板把点击吃掉，视频点不开
+  const pad = 8;
   const fit = ([x, y]) => [Math.min(o.r - w, Math.max(o.l, x)), Math.max(o.t, Math.min(o.b - h, y))];
   const spots = [[(l + right) / 2 - w / 2, foot + 16], [right + 16, t], [l - 16 - w, t], [(l + right) / 2 - w / 2, t - 16 - h], [o.r - w, o.t]].map(fit);
-  const covered = ([x, y]) => board.cards.reduce((sum, c) => {
-    const s = boxOf(c), cx = c.x * view.k + view.x, cy = c.y * view.k + view.y;
-    const lap = Math.max(0, Math.min(x + w, cx + s.w * view.k) - Math.max(x, cx)) * Math.max(0, Math.min(y + h, cy + s.h * view.k) - Math.max(y, cy));
-    return sum + lap * (chosen.has(c.id) ? 20 : c.from && chosen.has(c.from) ? 3 : 1);
+  const onOthers = (x, y, ww = w, hh = h) => board.cards.reduce((sum, c) => {
+    if (chosen.has(c.id)) return sum;
+    const s = boxOf(c), cx = c.x * view.k + view.x - pad, cy = c.y * view.k + view.y - pad;
+    const cw = s.w * view.k + pad * 2, ch = s.h * view.k + pad * 2;
+    return sum + Math.max(0, Math.min(x + ww, cx + cw) - Math.max(x, cx)) * Math.max(0, Math.min(y + hh, cy + ch) - Math.max(y, cy));
   }, 0);
-  const [x, y] = spots.reduce((a, b) => (covered(b) < covered(a) - 200 ? b : a));
+  let [x, y] = spots.reduce((a, s) => (onOthers(...s) < onOthers(...a) ? s : a));
+  if (onOthers(x, y) > 0) {
+    // 四周都挨着别的卡片：收到画面右边，卡片缩进左边，避免面板把视频盖住
+    x = Math.max(o.l, o.r - w);
+    y = o.t;
+    const gap = 16, bb = bounds(board.cards);
+    const bw = Math.max(1, bb.r - bb.l), bh = Math.max(1, bb.b - bb.t);
+    const availL = o.l, availR = x - gap, availT = o.t, availB = o.b;
+    view.k = Math.max(0.12, Math.min(view.k, (availR - availL) / bw, (availB - availT) / bh, 1.4));
+    view.x = availL + (availR - availL - bw * view.k) / 2 - bb.l * view.k;
+    view.y = availT + (availB - availT - bh * view.k) / 2 - bb.t * view.k;
+    const gapPx = 28 * view.k * (view.k < 0.3 ? 4 : view.k < 0.6 ? 2 : 1);
+    $("space").style.backgroundSize = `${gapPx}px ${gapPx}px`;
+    $("space").style.backgroundPosition = `${view.x}px ${view.y}px`;
+    $("world").style.transform = `translate(${view.x}px, ${view.y}px) scale(${view.k})`;
+    $("zoom").textContent = `${Math.round(view.k * 100)}%`;
+  }
   dock.style.transform = `translate(${Math.round(x)}px, ${Math.round(y)}px)`;
+}
+
+function refStrip(c) {
+  const box = el("div", { className: "ref-mini" });
+  const paint = () => {
+    const list = cardRefs.get(c.id) || [];
+    const add = el("button", { type: "button", className: "quiet", textContent: list.length ? `参考图 ${list.length} 张，再加` : "加参考图" });
+    add.addEventListener("click", () => $("refs").click());
+    box.replaceChildren(...list.map((r, i) => {
+      const img = el("img", { src: r.url, alt: `参考图${i + 1}`, title: "点一下拿掉" });
+      img.addEventListener("click", () => {
+        const next = [...(cardRefs.get(c.id) || [])];
+        URL.revokeObjectURL(next[i].url);
+        next.splice(i, 1);
+        if (next.length) cardRefs.set(c.id, next);
+        else cardRefs.delete(c.id);
+        paint();
+      });
+      return img;
+    }), add);
+  };
+  $("refs").onchange = async () => {
+    const files = [...$("refs").files];
+    $("refs").value = "";
+    const next = [...(cardRefs.get(c.id) || [])];
+    const max = state.limits.refs || 8;
+    for (const file of files) {
+      if (next.length >= max) { toast(`参考图最多 ${max} 张。`); break; }
+      if (!TYPES.includes(file.type)) { toast("参考图要 JPG、PNG 或 WebP。"); continue; }
+      const url = URL.createObjectURL(file);
+      try {
+        next.push({ url, blob: await slim(file, await loadImage(url)) });
+      } catch { URL.revokeObjectURL(url); toast("有张参考图打不开。"); }
+    }
+    cardRefs.set(c.id, next);
+    paint();
+  };
+  paint();
+  return box;
 }
 
 function dockWrite(dock, c) {
@@ -451,9 +517,9 @@ function dockWrite(dock, c) {
   const much = el("p", { className: "tally", hidden: true });
   ask.addEventListener("input", () => { drafts.set(c.id, ask.value); tally(ask, much); placeDock(); });
   tally(ask, much);
-  const tiers = el("fieldset", { className: "tiers" }, el("legend", { className: "sr", textContent: "画质" }),
-    ...tierRows((id) => { tier = id; tierPicked = true; dockEstimate(c); }));
+  const tiers = el("fieldset", { className: "tiers" }, el("legend", { className: "sr", textContent: "画质" }));
   const engines = engineOptions(() => dockEstimate(c));
+  const refs = refStrip(c);
   const seg = el("fieldset", { className: "seg" }, el("legend", { className: "sr", textContent: "出几条" }), ...[1, 2, 3].map((n) => {
     const radio = el("input", { type: "radio", name: "copies", checked: n === copies });
     radio.addEventListener("change", () => { copies = n; dockEstimate(c); });
@@ -463,15 +529,16 @@ function dockWrite(dock, c) {
   go.id = "go";
   go.title = "快捷键 Ctrl+Enter";
   secs = canDo(secs);
-  dock.append(ask, much, ...(engines.length ? [el("fieldset", { className: "tiers engines" }, el("legend", { className: "sr", textContent: "用哪边生成" }), ...engines)] : []), tiers, el("p", { className: "cost", id: "eased", hidden: true }), lengthRow(() => dockEstimate(c)), el("div", { className: "row" }, seg, go), el("p", { className: "cost", id: "cost" }),
+  dock.append(ask, much, ...(engines.length ? [el("fieldset", { className: "tiers engines" }, el("legend", { className: "sr", textContent: "用哪边生成" }), ...engines)] : []), refs, tiers, el("p", { className: "cost", id: "eased", hidden: true }), el("div", { id: "dock-length" }), el("div", { id: "dock-size" }), el("div", { className: "row" }, seg, go), el("p", { className: "cost", id: "cost" }),
     el("div", { className: "row foot" }, button("放大看这张图", () => look([c]), "", "quiet"), button("移出画布", () => drop([c]), "", "quiet")));
 }
 let copies = 1;             // 一次出几条
 let tierPicked = false;     // 自己选过画质，就不再替他选
 let eased = false;          // 因为人多替他选过快速
+const cardRefs = new Map(); // 画布上某张图带着的参考图 [{url, blob}]
 
 function easeTier() {       // 只替用户选一次，人少了也不跳回去
-  if (tierPicked || eased || state.queue.suggest !== "fast" || !state.tiers.some((t) => t.id === "fast")) return;
+  if (tierPicked || eased || engine || state.queue.suggest !== "fast" || !state.tiers.some((t) => t.id === "fast")) return;
   eased = tier !== "fast";
   tier = "fast";
 }
@@ -482,23 +549,46 @@ function turnsNote(j) {
 
 function dockEstimate(c) {
   if (!state || !$("cost")) return;
-  syncEngine();
-  if (!state.tiers.some((t) => t.id === tier)) tier = state.tiers[0].id;
+  routeNotice($("offline"), misses > 1);
+  secs = canDo(secs);
+  const duration = $("dock-length"), size = $("dock-size");
+  if (duration.dataset.ids !== lengths().join()) {
+    duration.dataset.ids = lengths().join();
+    duration.replaceChildren(lengthRow(() => dockEstimate(c)));
+  }
+  if (size.dataset.ids !== sizeList().join()) {
+    size.dataset.ids = sizeList().join();
+    size.hidden = sizeList().length < 2;
+    size.replaceChildren(sizeRow(() => dockEstimate(c)) || "");
+  }
+  const tiers = tierList(), box = $("dock").querySelector("fieldset.tiers:not(.engines)"), ids = tiers.map((t) => t.id).join();
+  if (!tiers.some((t) => t.id === tier)) tier = tiers[0].id;
   easeTier();
+  box.hidden = tiers.length < 2;
+  if (box.dataset.ids !== ids) {
+    box.dataset.ids = ids;
+    box.querySelectorAll(".tier").forEach((n) => n.remove());
+    box.append(...tierRows((id) => { tier = id; tierPicked = true; dockEstimate(c); }));
+  }
   const told = eased && !tierPicked && tier === "fast";
   $("eased").hidden = !told;
   if (told) $("eased").textContent = `${state.queue.suggest ? "现在" : "刚才"}人多，先选了快速，可以改。`;
-  $("dock").querySelectorAll("fieldset.tiers:not(.engines) .tier").forEach((row, i) => {
-    row.querySelector("input").checked = state.tiers[i].id === tier;
-    row.querySelector("time").textContent = state.use_gpu === false ? "" : `约 ${span(timeFor(ratioOf(c), state.tiers[i].id))}`;
+  box.querySelectorAll(".tier").forEach((row, i) => {
+    row.querySelector("input").checked = tiers[i].id === tier;
+    row.querySelector("time").textContent = state.use_gpu === false || usingApi() ? "" : `约 ${span(timeFor(ratioOf(c), tiers[i].id))}`;
   });
   $("dock").querySelectorAll(".engines input").forEach((r) => { r.checked = r.value === engine; });
   const { wait_s: wait, count, people, cold_s: cold, boot, hold } = state.queue;
-  if (!state.use_gpu || usingApi()) {
+  if (!validEngine(engine)) {
+    $("go").disabled = true;
+    $("cost").replaceChildren(el("a", { href: "/my-config", textContent: "前往我的配置，选择出片方式" }));
+    return;
+  }
+  if (usingApi()) {
     $("eased").hidden = true;
     if ($("go").textContent !== "生成") $("go").textContent = "生成";
     $("go").disabled = misses > 1 || !engine;
-    $("cost").replaceChildren("直接开始，不排队。预计 ", el("b", { textContent: span(apiSeconds()) }), " 后做好。请不要用他人照片做冒充或违法的内容。");
+    $("cost").replaceChildren(billNote(ratioOf(c)) || "直接开始，不排队", "。预计 ", el("b", { textContent: span(apiSeconds()) }), " 后做好。");
     return;
   }
   const shared = copies > 1 && people;      // 和别人轮着做，后几条什么时候好说不准，只报第一条
@@ -520,9 +610,10 @@ function dockVideo(dock, c) {
   } else if (j?.status === "queued") {
     dock.append(el("p", { className: "count", textContent: turnsNote(j) }), button("取消排队", async () => { await send(`/api/jobs/${c.job}/cancel`); drop([c], false); await poll(); }, "x"));
   } else if (j?.status === "running") {
-    if (j.stopping) dock.append(el("p", { className: "count", textContent: "正在取消" }));
+    if (j.sent) dock.append(el("p", { className: "count", textContent: "已经提交，不能中断，离开页面也会做完" }));
+    else if (j.stopping) dock.append(el("p", { className: "count", textContent: "正在取消" }));
     else {
-      const quit = button("取消制作", async () => { if (sure(quit, "确定取消？")) { await send(`/api/jobs/${c.job}/cancel`); await poll(); } }, "x");
+      const quit = button("取消制作", async () => { if (sure(quit, quitAsk(jobOf(c)))) { await send(`/api/jobs/${c.job}/cancel`); await poll(); } }, "x");
       dock.append(quit);
     }
   } else if (j?.status === "failed" || j?.status === "cancelled") {
@@ -597,11 +688,13 @@ async function generate(c, prompt, count) {
     form.append("tier", tier);
     form.append("seconds", secs);
     appendEngine(form);
+    appendSize(form);
+    for (const r of cardRefs.get(c.id) || []) form.append("ref", r.blob, "ref");
     try {
       made.push(await addVideo((await send("/api/jobs", form)).id, c));
     } catch (e) {
       if (!i) throw e;
-      toast(`只排上了 ${i} 个版本：${e.message}`);
+      toast(`只提交了 ${i} 个版本：${e.message}`);
       break;
     }
   }
@@ -614,12 +707,11 @@ async function retry(c) {
   form.append("from_job", j.id);
   form.append("prompt", j.prompt);
   form.append("tier", state.tiers.some((t) => t.id === j.tier) ? j.tier : state.tiers[0].id);
-  form.append("seconds", canDo(j.seconds));
-  if (j.channel && channelList().some((c) => c.id === j.channel)) form.append("channel", j.channel);
-  else appendEngine(form);
+  retryOptions(form, j);
   for (const blob of await refsOf(j)) form.append("ref", blob, "ref");
   const { id } = await send("/api/jobs", form);
-  jobs.set(id, { ...j, id, status: "queued", ahead: 0, error: null });
+  const fresh = (await get("/api/state")).jobs.find((x) => x.id === id);      // 接口任务不排队，直接就在做
+  jobs.set(id, fresh || { ...j, id, status: "queued", ahead: 0, error: null });
   change(() => { card(c.id).job = id; }, false);
   await poll();
 }
@@ -653,13 +745,18 @@ async function another(c) {
     source = made;
   }
   drafts.set(source.id, jobOf(c).prompt);
+  if (jobOf(c).refs) {
+    try {
+      const blobs = await refsOf(jobOf(c));
+      cardRefs.set(source.id, blobs.map((blob) => ({ url: URL.createObjectURL(blob), blob })));
+    } catch (e) { toast(e.message); }
+  }
   if (jobOf(c).channel && channelList().some((x) => x.id === jobOf(c).channel)) { engine = jobOf(c).channel; enginePicked = true; }
   if (state.tiers.some((t) => t.id === jobOf(c).tier)) { tier = jobOf(c).tier; tierPicked = true; }
   secs = canDo(jobOf(c).seconds);
   $("dock").dataset.key = "";
   choose([source.id], true);
   reveal(source);
-  if (jobOf(c).refs) toast("画布里还放不了参考图，新版本不会带上原来那几张。要带的话去创作页点「改一改」。");
 }
 
 // ---------- 加图片和作品 ----------
@@ -735,7 +832,7 @@ function drawStory() {
   const clips = board.story.map(card), reel = $("reel"), acts = $("story-acts"), long = clips.map(lengthOf);
   const waiting = clips.filter((c) => !ready(c)).length, blank = !board.cards.length;
   const same = film && film.jobs.join() === clips.map((c) => c.job).join();
-  $("story-note").textContent = blank ? "例子：三段连起来约 15 秒。每段 5 秒或 10 秒，顺序随时能换。" :
+  $("story-note").textContent = blank ? "每段 5 秒或 10 秒，走接口时按模型能做的时长来。一段也能导出。" :
     !clips.length ? "把视频拖到这里，或选中后点「加进故事」，再连成一条。" :
     film?.status === "running" ? `正在拼第 ${Math.min(film.done + 1, film.jobs.length)} 段，共 ${film.jobs.length} 段` :
     same && film.status === "failed" ? film.error :
@@ -752,7 +849,7 @@ function drawStory() {
     told = clips.length;
     acts.replaceChildren();
     if (clips.length) acts.append(button("连起来看", () => watchStory(clips.filter(ready)), "play"));
-    if (clips.length > 1) {
+    if (clips.length) {
       if (same && film.status === "done") {
         acts.append(el("a", { className: "main", href: `/api/films/${film.id}/video?download=1`, download: film.name }, icon("down"), "下载成片"));
       } else {
@@ -1050,8 +1147,8 @@ addEventListener("keydown", (e) => {
   }
   if (typing) return;
   if (e.ctrlKey || e.metaKey) {
-    if (e.key === "z") { e.preventDefault(); undo(); }
-    if (e.key === "a") { e.preventDefault(); choose(board.cards.map((c) => c.id)); }
+    if (e.key.toLowerCase() === "z" && !e.shiftKey) { e.preventDefault(); undo(); }
+    if (e.key.toLowerCase() === "a") { e.preventDefault(); choose(board.cards.map((c) => c.id)); }
     return;
   }
   const free = at === document.body || at.closest(".space") && !at.matches("button, a");
@@ -1134,12 +1231,9 @@ async function firstBoard(wanted) {
 $("logout").addEventListener("click", guard(async () => { await save(); await send("/api/logout"); location.replace("/login"); }));
 addEventListener("resize", placeDock);
 matchMedia("(min-width: 900px)").addEventListener("change", (e) => { if (e.matches && board) fitAll(); });      // 窄屏时画布是藏着的，露出来要重新量
-document.addEventListener("visibilitychange", () => { if (document.hidden) { if (dirty) save(); } else poll(); });
-addEventListener("pagehide", () => {
-  if (!dirty || !state) return;
-  fetch(`/api/boards/${board.id}`, { method: "POST", keepalive: true, headers: { "Content-Type": "application/json", "X-CSRF-Token": state.me.csrf },
-    body: JSON.stringify({ rev: board.rev, name: board.name, cards: board.cards, story: board.story }) });
-});
+// 页面离开和隐藏可能连续触发，交给同一套版本检查，避免重复保存。
+document.addEventListener("visibilitychange", () => { if (document.hidden) { if (dirty) save(true); } else poll(); });
+addEventListener("pagehide", () => { if (dirty && state) save(true); });
 setInterval(() => { if (board && !document.hidden && !dragging) board.cards.filter((c) => c.type === "video" && jobOf(c)?.status === "running").forEach(drawCard); }, 1000);
 
 (async function start() {

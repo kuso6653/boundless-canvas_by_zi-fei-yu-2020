@@ -320,8 +320,8 @@ class Boards:
                 raise Fail(409, "上一条还在导出，等它做完。")
             by_id = {c["id"]: c for c in b["cards"]}
             jobs = [by_id[i]["job"] for i in b["story"]]
-            if len(jobs) < 2:
-                raise Fail(400, "故事里至少要有 2 段。")
+            if not jobs:
+                raise Fail(400, "故事里还没有片段。")
             for i in jobs:
                 job = self.studio.jobs[i]
                 if job.status != "done" or not self.studio.video_path(job).is_file():

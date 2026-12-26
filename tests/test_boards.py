@@ -267,7 +267,7 @@ def test_export(world, tmp_path):
     cards = [video_card(j, f"bbbbbb0{i}") for i, j in enumerate(ids)]
     save(c, board, cards, ["bbbbbb01"])
     go = lambda client=c: client.post(f"/api/boards/{board}/film")
-    assert "2 段" in go().json()["error"]
+    assert "还没做好" in go().json()["error"]
     save(c, board, cards, ["bbbbbb01", "bbbbbb00"], rev=2)
     assert "还没做好" in go().json()["error"]
     w.backend.release(2)

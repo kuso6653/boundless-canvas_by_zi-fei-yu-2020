@@ -125,11 +125,25 @@ function shapeFor(ratio, id = tier) {
 
 const timeFor = (ratio, id = tier, s = secs, refs = 0) => { const f = shapeFor(ratio, id); return (refs ? f.ref_times : f.times)?.[s] ?? f.seconds; };      // 这样做一条要多久
 
-const lengths = () => state?.limits.lengths || [5];
+const lengths = () => {
+  const c = channelList().find((x) => x.id === engine);
+  if (c && c.kind === "gateway" && c.min_s && c.max_s) {
+    const lo = Math.ceil(c.min_s), hi = Math.floor(c.max_s);
+    if (hi >= lo) return Array.from({ length: hi - lo + 1 }, (_, i) => lo + i);
+  }
+  return state?.limits.lengths || [5];
+};
 const canDo = (s) => (lengths().includes(s) ? s : lengths()[0]);
 
-function lengthRow(onPick) {      // 选视频多长
-  return el("fieldset", { className: "seg lengths" }, el("legend", { className: "sr", textContent: "视频多长" }), ...lengths().map((s) => {
+function lengthRow(onPick) {      // 选视频多长。档位一多就换成下拉，免得一排按钮溢出去
+  const list = lengths();
+  if (list.length > 3) {
+    const pick = el("select", { ariaLabel: "视频多长" }, ...list.map((s) => el("option", { value: s, textContent: `${s} 秒` })));
+    pick.value = String(secs);
+    pick.addEventListener("change", () => { secs = +pick.value; onPick(); });
+    return el("label", { className: "long-pick" }, "时长", pick);
+  }
+  return el("fieldset", { className: "seg lengths" }, el("legend", { className: "sr", textContent: "视频多长" }), ...list.map((s) => {
     const radio = el("input", { type: "radio", name: "seconds", value: s, checked: s === secs });
     radio.addEventListener("change", () => { secs = s; onPick(); });
     return el("label", {}, radio, `${s} 秒`);
@@ -137,30 +151,115 @@ function lengthRow(onPick) {      // 选视频多长
 }
 
 function lengthNote(count = 1) {  // 长的占几条额度，只有限条数的人才用知道
-  const each = secs / (state.limits.seconds || 5);
+  const each = Math.ceil(secs / (state.limits.seconds || 5));
   return state.today.limit === null || each === 1 ? "" : `${count > 1 ? "每条" : "这条"}算 ${each} 条`;
 }
 
 const channelList = () => (state && state.channels) || [];
 const usingApi = () => !!engine;
+// 交给接口的任务：对方只报个进度，说不出在加载模型还是在画
+const API_STEPS = [["preparing", "提交图片和要求"], ["remote", "对方正在做"], ["fetching", "取回成片"]];
+const quitAsk = (job) => (job.sent ? "对方仍会扣费，取消？" : "确定取消？");
+// 选了接口就只留它真有区别的几档画质
+const tierList = () => { const c = channelList().find((x) => x.id === engine); return c?.tiers ? state.tiers.filter((t) => c.tiers.includes(t.id)) : state.tiers; };
 const apiSeconds = () => channelList().find((c) => c.id === engine)?.typical_s || 180;
 
+function ratioValue(text) {
+  const [a, b] = String(text).split(":").map(Number);
+  return a > 0 && b > 0 ? a / b : 1;
+}
+function linesOf(text) {
+  const t = String(text).toLowerCase();
+  return t === "2k" ? 1440 : t === "4k" ? 2160 : parseInt(t, 10) || 0;
+}
+let pictureSize = "";
+
+function sizeList() {
+  const c = channelList().find((x) => x.id === engine);
+  return c?.kind === "gateway" && c.resolutions?.length ? c.resolutions : [];
+}
+function pickedSize() {
+  const list = sizeList();
+  if (!list.length) return "";
+  if (list.includes(pictureSize)) return pictureSize;
+  return list.includes("768p") ? "768p" : list[0];
+}
+function sizeRow(onPick) {
+  const list = sizeList();
+  if (list.length < 2) return null;
+  pictureSize = pickedSize();
+  return el("fieldset", { className: "seg lengths" }, el("legend", { className: "sr", textContent: "分辨率" }), ...list.map((s) => {
+    const radio = el("input", { type: "radio", name: "resolution", value: s, checked: s === pictureSize });
+    radio.addEventListener("change", () => { pictureSize = s; onPick(); });
+    return el("label", {}, radio, s);
+  }));
+}
+function appendSize(form) {
+  const s = pickedSize();
+  if (s) form.append("resolution", s);
+}
+function outputLook(ratio = 16 / 9) {
+  const c = channelList().find((x) => x.id === engine);
+  if (!c || c.kind !== "gateway") return "";
+  const ratios = c.ratios?.length ? c.ratios : ["16:9", "9:16", "1:1"];
+  // 网关收到的是先裁到画布尺寸的首帧，和服务端 gateway_plan 使用同一比例。
+  const frame = shapeFor(ratio);
+  const shape = frame ? frame.width / frame.height : ratio || 16 / 9;
+  const ratioPick = ratios.reduce((a, b) => Math.abs(Math.log(ratioValue(b)) - Math.log(shape)) < Math.abs(Math.log(ratioValue(a)) - Math.log(shape)) ? b : a);
+  const size = pickedSize();
+  return size ? `${ratioPick} · ${size}` : ratioPick;
+}
+function billNote(ratio) {
+  if (!usingApi()) return "";
+  const c = channelList().find((x) => x.id === engine);
+  const size = pickedSize();
+  const rate = size && c?.prices ? c.prices[size] : null;
+  const cost = rate != null ? `预估 $${(rate * secs).toFixed(2)}` : "";
+  const parts = [c?.name, c?.id === "personal" ? "个人账户付费" : "共享接口", outputLook(ratio), cost, "直接提交，不排队"].filter(Boolean);
+  return parts.join("，");
+}
+
+function validEngine(id) {
+  return id === "" ? state.use_gpu : channelList().some((c) => c.id === id);
+}
+
+function defaultEngine() {
+  if (state.needs_choice) return null;
+  if (state.default_channel != null) return validEngine(state.default_channel) ? state.default_channel : null;
+  if (state.use_gpu && state.online) return "";
+  return channelList()[0]?.id ?? (state.use_gpu ? "" : null);
+}
+
+let lastDefault;
 function syncEngine() {
-  const list = channelList();
-  if (state && state.use_gpu === false) {
-    if (!list.some((c) => c.id === engine)) engine = list[0] ? list[0].id : "";
-    return;
+  if (!state) return;
+  if (lastDefault !== state.default_channel) enginePicked = false;
+  lastDefault = state.default_channel;
+  if (!enginePicked) engine = defaultEngine();
+  else if (!validEngine(engine)) engine = null;
+}
+
+function canSubmit() {
+  return validEngine(engine) && (usingApi() || state.online);
+}
+
+function routeNotice(node, lost) {
+  syncEngine();
+  const missing = state && !validEngine(engine);
+  const message = lost ? "连不上服务，正在自动重连。" : !state ? "" :
+    missing ? (channelList().length || state.use_gpu ? "原来的出片方式已停用，请重新选择。" : state.offline_reason || "还没有可用的视频接口。") :
+    engine ? "" : !state.online ? state.offline_reason || "显卡当前不可用。" : gpuNote();
+  node.hidden = !message;
+  node.replaceChildren(message || "");
+  if (!lost && state && (missing || (!engine && !state.online))) {
+    node.append(el("a", { href: "/my-config", textContent: " 前往我的配置" }));
   }
-  if (!list.length) { engine = ""; return; }
-  if (engine && !list.some((c) => c.id === engine)) engine = "";
-  if (!enginePicked && !state.online && !engine) engine = list[0].id;
 }
 
 function engineOptions(onPick) {
   syncEngine();
   const list = channelList();
-  if (state && state.use_gpu === false && list.length < 2) return [];
-  if (!list.length) return [];
+  if (engine !== null && list.length + Number(state.use_gpu) < 2) return [];
   const options = [...(state.use_gpu === false ? [] : [{ id: "", name: "显卡" }]), ...list.map((c) => ({ id: c.id, name: c.name }))];
   return options.map((c) => {
     const radio = el("input", { type: "radio", name: "engine", value: c.id, checked: c.id === engine });
@@ -169,8 +268,21 @@ function engineOptions(onPick) {
   });
 }
 
-function appendEngine(form) {
-  if (engine) form.append("channel", engine);
+function appendEngine(form, id = engine) {
+  if (!validEngine(id)) throw new Error("请先选择可用的出片方式。");
+  form.append("channel", id || "gpu");
+  if (id === "personal") form.append("revision", channelList().find((c) => c.id === id).revision);
+}
+
+function retryOptions(form, job) {
+  const id = job.channel || "";
+  const target = channelList().find((c) => c.id === id);
+  if (!validEngine(id) || (id === "personal" && (!job.mine || job.revision !== target.revision))) {
+    throw new Error("原来的出片方式已变更，请重新选择后生成。");
+  }
+  appendEngine(form, id);
+  form.append("seconds", job.seconds);
+  if (job.resolution) form.append("resolution", job.resolution);
 }
 
 function markAdmin() {
@@ -297,7 +409,7 @@ function holdNote() {
 // ---------- 画质选项 ----------
 
 function tierRows(onPick) {
-  return state.tiers.map((t) => {
+  return tierList().map((t) => {
     const radio = el("input", { type: "radio", name: "tier", value: t.id });
     radio.addEventListener("change", () => onPick(t.id));
     return el("label", { className: "tier" }, radio, el("strong", { textContent: t.label }),

@@ -4,19 +4,19 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <meta name="color-scheme" content="light dark">
-<meta name="description" content="放一张图，写一句话，得到一段 5 到 10 秒、带声音的视频。">
+<meta name="description" content="放一张图，写一句话，得到一段带声音的视频。">
 <title>让图动起来</title>
 <link rel="icon" href="/static/icon.svg" type="image/svg+xml">
 <link rel="stylesheet" href="/static/font/font.css">
-<link rel="stylesheet" href="/static/base.css">
-<link rel="stylesheet" href="/static/app.css">
-<script src="/static/common.js" defer></script>
-<script src="/static/app.js" defer></script>
+<link rel="stylesheet" href="/static/css/base.css">
+<link rel="stylesheet" href="/static/css/app.css">
+<script src="/static/js/common.js" defer></script>
+<script src="/static/js/app.js" defer></script>
 </head>
 <body class="studio">
 <header class="bar">
   <a class="brand" href="/"><img src="/static/icon.svg" alt="">让图动起来</a>
-  <nav class="tabs" aria-label="页面"><a href="/" aria-current="page">创作</a><a href="/board">画布</a><a href="/admin" data-admin hidden>管理</a></nav>
+  <nav class="tabs" aria-label="页面"><a href="/" aria-current="page">创作</a><a href="/board">画布</a><a href="/my-config">我的配置</a><a href="/admin" data-admin hidden>管理</a></nav>
   <p id="today"></p>
   <span id="me"></span>
   <button type="button" class="quiet" id="logout">退出</button>
@@ -26,7 +26,7 @@
   <p class="notice" id="offline" role="status" hidden></p>
 
   <form id="composer" class="make" novalidate aria-labelledby="make-title">
-    <div class="top"><h2 id="make-title">做一条</h2><div class="long" id="lengths"></div></div>
+    <div class="top"><h2 id="make-title">做一条</h2><div class="long" id="lengths"></div><div class="long" id="sizes" hidden></div></div>
     <div class="photo" id="photo">
       <button type="button" class="slot" id="slot">
         <span class="shot" id="shot"></span>
@@ -50,9 +50,8 @@
       <div class="ideas" id="ideas" role="group" aria-label="一键填入一句要求"></div>
     </div>
 
-    <div class="quality" id="engine-box" hidden>
+    <div class="quality by" id="engine-box" hidden>
       <fieldset class="tiers engines" id="engines"><legend class="sr">用哪边生成</legend></fieldset>
-      <p class="fact" id="engine-note" aria-live="polite"></p>
     </div>
     <div class="quality">
       <fieldset class="tiers" id="tiers"><legend class="sr">画质</legend></fieldset>
@@ -87,7 +86,7 @@
     <section class="guide" id="guide" aria-labelledby="guide-title" hidden>
       <header class="hello" id="hello">
         <h1 id="guide-title">放一张图，它就动起来</h1>
-        <p>写一句想让它怎么动，得到一段 5 到 10 秒、带声音的视频。做好的都会留在这里。</p>
+        <p>写一句想让它怎么动，得到一段带声音的视频。做好的都会留在这里。</p>
       </header>
       <h2 class="more" id="more">换一张图试试</h2>
       <div class="examples" id="examples">
@@ -105,7 +104,7 @@
       <div class="parts" id="parts"></div>
     </section>
 
-    <footer>视频由 AI 生成，使用 MiniMax H3 模型。每条 5 到 10 秒，带声音。</footer>
+    <footer>视频由 AI 生成。显卡出片用 MiniMax H3，接口出片用所选模型。每条 5 到 10 秒，走接口时按模型能做的时长。</footer>
   </div>
 </main>
 

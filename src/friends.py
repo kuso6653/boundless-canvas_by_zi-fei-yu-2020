@@ -1,8 +1,4 @@
-"""邀请链接和朋友账号。存在数据目录的 friends.json，和手写的口令配置分开，互不改动。
-
-链接形如 /invite#<token>：token 在 # 后面，浏览器不会发给服务器，也就不会进访问日志。
-口令只存摘要，发出去那一次之后谁都看不到原文，忘了就重发一个。
-"""
+"""账号与权限。保存在 friends.json，不修改只读的 config.json。"""
 import hashlib
 import json
 import re
@@ -10,143 +6,162 @@ import secrets
 import threading
 import time
 import unicodedata
+from dataclasses import dataclass, field, replace
 
 from basics import Fail, write_json
 
 NAME_MAX = 12
-MAX_FRIENDS = 50
-MAX_INVITES = 20            # 同时有效的链接
-PEOPLE_MAX, DAYS_MAX, DAILY_MAX = 20, 30, 100
+DAILY_MAX = 100
+ITERATIONS = 600_000
 
 
-def digest(code):
-    return hashlib.sha256(code.encode()).digest()
+@dataclass
+class User:
+    name: str
+    credential_hash: bytes = field(repr=False)
+    disabled: bool
+    daily: int | None
+    admin: bool
+    gpu: bool = True
+    shared: bool = True
+    id: str = ""
+    joined: float | None = None
+    password: dict | None = field(default=None, repr=False)
+    epoch: str = ""
 
 
 def clean_name(raw):
     if not isinstance(raw, str):
-        raise Fail(400, "请填一个昵称。")
-    # 去掉看不见的字符，免得两个名字看着一样
+        raise Fail(400, "请填写用户名。")
     name = "".join(c for c in unicodedata.normalize("NFKC", raw) if c == " " or unicodedata.category(c)[0] not in "CZ")
     name = re.sub(" +", " ", name).strip()
-    if not name:
-        raise Fail(400, "请填一个昵称。")
-    if len(name) > NAME_MAX:
-        raise Fail(400, f"昵称最多 {NAME_MAX} 个字。")
+    if not name or len(name) > NAME_MAX:
+        raise Fail(400, f"用户名需要 1 到 {NAME_MAX} 个字。")
     return name
-
-
-def whole(value, low, high, message):
-    if not isinstance(value, int) or isinstance(value, bool) or not low <= value <= high:
-        raise Fail(400, message)
-    return value
-
-
-class Friends:
-    def __init__(self, path):
-        self.path, self.lock = path, threading.Lock()
-        self.invites, self.rows = [], []
-        if path.exists():       # 坏了就让服务起不来，不能悄悄当成没有朋友再覆盖掉
-            raw = json.loads(path.read_text(encoding="utf-8"))
-            self.invites, self.rows = raw["invites"], raw["friends"]
-
-    def _save(self, invites, rows):
-        """先写盘再换内存，写失败时两边都还是旧的。"""
-        write_json(self.path, {"invites": invites, "friends": rows})
-        self.invites, self.rows = invites, rows
-
-    @staticmethod
-    def _open(invite):
-        return not invite["stopped"] and invite["expires"] > time.time() and invite["used"] < invite["people"]
-
-    # --- 邀请链接 ---
-
-    def invite(self, host, people, days, daily):
-        whole(people, 1, PEOPLE_MAX, f"人数要在 1 到 {PEOPLE_MAX} 之间。")
-        whole(days, 1, DAYS_MAX, f"有效期要在 1 到 {DAYS_MAX} 天之间。")
-        whole(daily, 1, DAILY_MAX, f"每天条数要在 1 到 {DAILY_MAX} 之间。")
-        with self.lock:
-            if sum(map(self._open, self.invites)) >= MAX_INVITES:
-                raise Fail(409, "有效的链接太多了，先停用几个。")
-            now = time.time()
-            row = {"id": secrets.token_hex(6), "token": secrets.token_urlsafe(16), "host": host, "people": people,
-                   "used": 0, "daily": daily, "created": now, "expires": now + days * 86400, "stopped": False}
-            # 失效一个月以上的旧链接顺手清掉
-            keep = [i for i in self.invites if self._open(i) or i["expires"] > now - 30 * 86400]
-            self._save([*keep, row], self.rows)
-        return row
-
-    def stop(self, invite_id):
-        with self.lock:
-            if not any(i["id"] == invite_id for i in self.invites):
-                raise Fail(404, "没有找到这个链接。")
-            self._save([{**i, "stopped": True} if i["id"] == invite_id else i for i in self.invites], self.rows)
-
-    def look(self, token):
-        found = None
-        if isinstance(token, str):
-            for i in self.invites:
-                if secrets.compare_digest(i["token"].encode(), token.encode("utf-8", "replace")):
-                    found = i
-        if not found:
-            raise Fail(404, "这个链接不对，请找邀请你的人重新要一个。")
-        if not self._open(found):
-            full = not found["stopped"] and found["used"] >= found["people"]
-            raise Fail(410, "这个链接的名额已经用完了，请找邀请你的人再要一个。" if full
-                       else "这个链接已经失效了，请找邀请你的人再要一个。")
-        return found
-
-    def accept(self, token, raw_name, taken):
-        """taken 是别处已经用掉的名字：作品按名字归属，重名会看到别人的东西。"""
-        with self.lock:
-            invite = self.look(token)
-            name = clean_name(raw_name)
-            used = {clean_key(n) for n in taken} | {clean_key(r["name"]) for r in self.rows}
-            if clean_key(name) in used:
-                raise Fail(409, "这个昵称已经有人用了，换一个吧。")
-            if len(self.rows) >= MAX_FRIENDS:
-                raise Fail(409, "这里的人已经满了，请联系邀请你的人。")
-            code = secrets.token_urlsafe(9)
-            row = {"id": secrets.token_hex(6), "name": name, "code": digest(code).hex(), "daily": invite["daily"],
-                   "disabled": False, "joined": time.time(), "invite": invite["id"]}
-            self._save([{**i, "used": i["used"] + 1} if i["id"] == invite["id"] else i for i in self.invites],
-                       [*self.rows, row])
-        return name, code
-
-    # --- 朋友 ---
-
-    def _change(self, friend_id, **new):
-        with self.lock:
-            if not any(r["id"] == friend_id for r in self.rows):
-                raise Fail(404, "没有找到这个朋友。")
-            self._save(self.invites, [{**r, **new} if r["id"] == friend_id else r for r in self.rows])
-
-    def edit(self, friend_id, body):
-        new = {}
-        if "daily" in body:
-            new["daily"] = whole(body["daily"], 1, DAILY_MAX, f"每天条数要在 1 到 {DAILY_MAX} 之间。")
-        if "disabled" in body:
-            if not isinstance(body["disabled"], bool):
-                raise Fail(400, "提交的内容不正确。")
-            new["disabled"] = body["disabled"]
-        if not new or set(body) - set(new):
-            raise Fail(400, "提交的内容不正确。")
-        self._change(friend_id, **new)
-
-    def new_code(self, friend_id):
-        """换新口令，旧口令和已登录的设备一起失效。"""
-        code = secrets.token_urlsafe(9)
-        self._change(friend_id, code=digest(code).hex())
-        return code
-
-    def listing(self, stats):
-        """stats(名字) 给出这个人的用量。"""
-        return {"invites": [{**{k: i[k] for k in ("id", "token", "people", "used", "daily", "created", "expires")}}
-                            for i in reversed(self.invites) if self._open(i)],
-                "friends": [{**{k: r[k] for k in ("id", "name", "daily", "disabled", "joined")}, **stats(r["name"])}
-                            for r in reversed(self.rows)],
-                "limits": {"people": PEOPLE_MAX, "days": DAYS_MAX, "daily": DAILY_MAX}}
 
 
 def clean_key(name):
     return unicodedata.normalize("NFKC", name).casefold().replace(" ", "")
+
+
+def password_hash(password, salt, rounds):
+    return hashlib.pbkdf2_hmac("sha256", password.encode(), bytes.fromhex(salt), rounds).hex()
+
+
+def credentials(password):
+    if not isinstance(password, str) or not 8 <= len(password) <= 128 or not password.strip():
+        raise Fail(400, "密码需要 8 到 128 个字符，不能全为空格。")
+    salt = secrets.token_hex(16)
+    try:
+        value = password_hash(password, salt, ITERATIONS)
+    except UnicodeError:
+        raise Fail(400, "密码中含有无效字符。") from None
+    return {"password": {"salt": salt, "rounds": ITERATIONS, "hash": value}}
+
+
+def changes(body):
+    if not body or body.keys() - {"gpu", "shared", "daily", "disabled", "password"}:
+        raise Fail(400, "请检查提交的账号设置。")
+    result = body.copy()
+    for key in ("gpu", "shared", "disabled"):
+        if key in body and not isinstance(body[key], bool):
+            raise Fail(400, "请检查账号状态和权限。")
+    daily = body.get("daily")
+    if daily is not None and (type(daily) is not int or not 1 <= daily <= DAILY_MAX):
+        raise Fail(400, f"每天额度应在 1 到 {DAILY_MAX} 之间，留空表示不限。")
+    if "password" in body:
+        result.update(credentials(body["password"]))
+    if body.get("disabled"):
+        result["epoch"] = secrets.token_hex(12)
+    return result
+
+
+def account(row, base=None):
+    password = row.get("password")
+    if password is None:
+        if base is None:
+            raise ValueError("用户记录缺少密码摘要")
+        key = base.credential_hash
+    else:
+        key = hashlib.sha256(password["hash"].encode()).digest()
+    if base is None:
+        base = User(row["name"], key, False, None, False, id=row["id"], joined=row["joined"])
+    fields = {k: row[k] for k in ("disabled", "daily", "gpu", "shared", "epoch") if k in row}
+    return replace(base, credential_hash=key, password=password, **fields)
+
+
+class Friends:
+    def __init__(self, path):
+        self.path, self.lock = path, threading.RLock()
+        raw = json.loads(path.read_text(encoding="utf-8")) if path.exists() else {"friends": []}
+        self.rows = raw["friends"]
+        self.overrides = raw.get("overrides", {})
+        self.retired = set(raw.get("retired", []))
+        self.registration = raw.get("registration", True)
+        self._fixed = self._users = None
+
+    def _save(self, **updates):
+        data = dict(friends=self.rows, overrides=self.overrides, retired=sorted(self.retired),
+                    registration=self.registration)
+        data.update(updates)
+        write_json(self.path, data)
+        self._fixed = self._users = None
+        self.rows, self.overrides = data["friends"], data["overrides"]
+        self.retired, self.registration = set(data["retired"]), data["registration"]
+
+    def users(self, fixed):
+        with self.lock:
+            # 配置重载和账号写盘都替换整份数据，登录校验可以复用同一份快照。
+            if self._fixed is fixed:
+                return self._users
+            users = {r["name"]: account(r) for r in self.rows}
+            for name, user in fixed.items():
+                if user.admin:
+                    users[name] = user
+                elif name not in self.retired:
+                    users[name] = account(self.overrides.get(name, {}), user)
+            self._fixed, self._users = fixed, users
+            return users
+
+    def set_registration(self, enabled):
+        if not isinstance(enabled, bool):
+            raise Fail(400, "请选择是否开放注册。")
+        with self.lock:
+            self._save(registration=enabled)
+
+    def add(self, body, config, taken, public=False):
+        if public and not self.registration:
+            raise Fail(403, "注册已关闭，请联系管理员添加账号。")
+        body = body.copy()
+        name = clean_name(body.pop("name", None))
+        if "password" not in body or (public and set(body) != {"password"}):
+            raise Fail(400, "请填写用户名和密码。")
+        row = dict(id=secrets.token_hex(12), name=name, joined=time.time(), disabled=False,
+                   daily=config.default_daily, gpu=False, shared=False)
+        row.update(changes(body))
+        with self.lock:
+            if public and not self.registration:
+                raise Fail(403, "注册已关闭，请联系管理员添加账号。")
+            names = {*taken, *config.fixed, *self.overrides, *(r["name"] for r in self.rows)}
+            if clean_key(name) in {clean_key(n) for n in names | self.retired}:
+                raise Fail(409, "这个用户名已被使用，请换一个。")
+            self._save(friends=[*self.rows, row])
+        return account(row)
+
+    def change(self, user, fields):
+        """fields 为 None 时注销账号，只保留不可重复使用的名字。"""
+        if user.admin:
+            raise Fail(403, "管理员账号由服务器配置管理。")
+        with self.lock:
+            rows, overrides = self.rows.copy(), self.overrides.copy()
+            retired = self.retired.copy()
+            if fields is None:
+                rows = [r for r in rows if r["name"] != user.name]
+                overrides.pop(user.name, None)
+                retired.add(user.name)
+            elif user.id.startswith("fixed-"):
+                overrides[user.name] = {**overrides.get(user.name, {}), **fields}
+            else:
+                index = next(i for i, r in enumerate(rows) if r["id"] == user.id)
+                rows[index] = {**rows[index], **fields}
+            self._save(friends=rows, overrides=overrides, retired=sorted(retired))

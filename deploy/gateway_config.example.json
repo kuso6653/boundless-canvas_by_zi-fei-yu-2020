@@ -1,0 +1,7 @@
+{
+  "users": [
+    {"name": "我", "password": "请改成随机密码", "admin": true, "daily": null}
+  ],
+  "tiers": ["standard", "saver", "fast"],
+  "limits": {"daily": 10, "per_user_queue": 3, "total_queue": 10}
+}

@@ -1,0 +1,78 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="color-scheme" content="light dark">
+<meta name="description" content="查看可用的出片方式，管理自己的视频接口。">
+<title>我的配置 - 让图动起来</title>
+<link rel="icon" href="/static/icon.svg" type="image/svg+xml">
+<link rel="stylesheet" href="/static/font/font.css">
+<link rel="stylesheet" href="/static/css/base.css">
+<link rel="stylesheet" href="/static/css/my-config.css">
+<script src="/static/js/common.js" defer></script>
+<script src="/static/js/my-config.js" defer></script>
+</head>
+<body>
+<header class="bar">
+  <a class="brand" href="/"><img src="/static/icon.svg" alt="">让图动起来</a>
+  <nav class="tabs" aria-label="页面"><a href="/">创作</a><a href="/board">画布</a><a href="/my-config" aria-current="page">我的配置</a><a href="/admin" data-admin hidden>管理</a></nav>
+  <p id="today"></p>
+  <span id="me"></span>
+  <button type="button" class="quiet" id="logout">退出</button>
+</header>
+
+<main class="config-page">
+  <header class="intro">
+    <div><h1>我的配置</h1><p>选好默认出片方式，创作和画布都会记住。</p></div>
+    <a class="back" href="/">去创作 <svg class="icon" aria-hidden="true"><use href="/static/icons.svg#right"/></svg></a>
+  </header>
+  <p id="problem" role="alert" hidden></p>
+  <div class="columns">
+    <section class="routes" aria-labelledby="route-title">
+      <header class="preview">
+        <div><h2 id="route-title">默认出片方式</h2><strong id="chosen">正在读取…</strong></div>
+        <div class="film" aria-hidden="true"><i></i><i></i><i></i></div>
+      </header>
+      <div id="resource-list"></div>
+      <p id="notice" role="status"></p>
+    </section>
+    <section class="personal" aria-labelledby="personal-title" hidden>
+      <header><h2 id="personal-title">我的视频接口</h2><span id="saved">仅本人可用</span></header>
+      <p>使用兼容的视频网关，费用从你的服务商账户扣除。</p>
+      <form id="config-form">
+        <fieldset id="fields" disabled>
+          <div class="field">
+            <label for="url">接口地址</label>
+            <input id="url" name="base_url" type="url" required maxlength="300" placeholder="https://www.fastaitoken.com" autocomplete="off" spellcheck="false">
+          </div>
+          <div class="field">
+            <label for="key">API 密钥</label>
+            <div class="key-wrap">
+              <input id="key" name="api_key" type="password" minlength="8" maxlength="500" placeholder="粘贴服务商提供的密钥" autocomplete="new-password" spellcheck="false">
+              <button type="button" id="reveal">显示</button>
+            </div>
+            <small id="key-note">密钥加密保存在服务器，保存后只显示末尾四位。</small>
+          </div>
+          <div class="field">
+            <div class="model-line"><label for="model">MiniMax 模型</label><button type="button" id="read-models">从网关读取</button></div>
+            <select name="model" id="model" required></select>
+            <small id="model-note" role="status"></small>
+          </div>
+          <details id="advanced"><summary>鉴权方式 <span id="auth-label">Bearer</span></summary>
+            <select name="auth" aria-label="密钥发送方式"><option value="bearer">Authorization: Bearer</option><option value="x-api-key">X-API-Key</option></select>
+          </details>
+          <p id="check-result" role="status" hidden></p>
+          <footer>
+            <button type="button" class="quiet danger" id="delete-config" hidden>删除配置</button>
+            <button type="button" class="calm" id="test-config">测试连接</button>
+            <button type="submit" class="main" id="save-config">保存并设为默认</button>
+          </footer>
+        </fieldset>
+      </form>
+    </section>
+  </div>
+  <aside hidden><strong>接口任务直接提交</strong><p>接口任务不排队，本站不限制同时生成的条数。每日额度和服务商的限制仍适用。</p></aside>
+</main>
+</body>
+</html>

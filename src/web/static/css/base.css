@@ -187,5 +187,7 @@ h1, h2, h3 { font-weight: 700; line-height: 1.25; letter-spacing: -.01em; text-w
 .seg input { position: absolute; opacity: 0; }
 .seg label:has(:checked) { background: var(--panel); font-weight: 600; box-shadow: var(--shade-s); }
 .seg label:has(:focus-visible) { outline: 2px solid var(--ring); }
+.long-pick { display: flex; align-items: center; gap: 8px; color: var(--soft); font-size: var(--t-s); }
+.long-pick select { min-height: 36px; padding: 0 10px; border: 0; border-radius: var(--r-m); background: var(--well); color: var(--ink); }
 .lengths { gap: 4px; }
 .lengths label { flex: 1; }

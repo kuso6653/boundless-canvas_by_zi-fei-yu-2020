@@ -1,9 +1,0 @@
-{
-  "users": [
-    {"name": "我", "code": "请改成随机口令", "admin": true, "daily": null},
-    {"name": "朋友甲", "code": "请改成随机口令", "daily": 10},
-    {"name": "朋友乙", "code": "请改成随机口令", "daily": 10, "disabled": true}
-  ],
-  "tiers": ["standard", "saver", "fast"],
-  "limits": {"daily": 10, "per_user_queue": 3, "total_queue": 10}
-}

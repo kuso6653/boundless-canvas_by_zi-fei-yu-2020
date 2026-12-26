@@ -106,7 +106,8 @@ function drawCrop() {
   keep.style.setProperty("--cut-x", `${cutX * 100}%`);
   keep.style.setProperty("--cut-y", `${cutY * 100}%`);
   const kind = want > 1.05 ? "横屏" : want < 0.95 ? "竖屏" : "方形";
-  const text = `做成${kind}视频，${shape.width}×${shape.height}${Math.max(cutX, cutY) > 0.01 ? "，变暗的边会被裁掉" : "，整张都用上"}`;
+  const label = usingApi() ? "首帧裁切" : `做成${kind}视频`;
+  const text = `${label}，${shape.width}×${shape.height}${Math.max(cutX, cutY) > 0.01 ? "，变暗的边会被裁掉" : "，整张都用上"}`;
   if ($("crop").textContent !== text) $("crop").textContent = text;
 }
 
@@ -188,7 +189,7 @@ function useTier(id) {
 }
 
 function ease() {           // 人多时先选快速，只替用户选一次；人少了也不跳回去
-  if (chosen || eased || busy || state.queue.suggest !== "fast" || !state.tiers.some((t) => t.id === "fast")) return;
+  if (chosen || eased || busy || engine || state.queue.suggest !== "fast" || !state.tiers.some((t) => t.id === "fast")) return;
   eased = tier !== "fast";
   tier = "fast";
 }
@@ -199,26 +200,38 @@ function tierNote(t) {
 }
 
 function drawTiers() {
-  const box = $("tiers");
-  if (!state.tiers.some((t) => t.id === tier)) tier = state.tiers[0].id;
-  const key = state.tiers.map((t) => t.id).join();
+  const box = $("tiers"), tiers = tierList();
+  if (!tiers.some((t) => t.id === tier)) tier = tiers[0].id;
+  box.parentElement.hidden = tiers.length < 2;
+  const key = tiers.map((t) => t.id).join();
   if (box.dataset.ids !== key) {
     box.dataset.ids = key;
     box.querySelectorAll(".tier").forEach((n) => n.remove());
     box.append(...tierRows(useTier));
   }
   box.querySelectorAll("input").forEach((r) => { r.checked = r.value === tier; });
-  state.tiers.forEach((t, i) => {
-    box.querySelectorAll("time")[i].textContent = state.use_gpu === false ? "" : `约 ${span(timeFor(picked ? picked.ratio : 16 / 9, t.id, secs, refs.length))}`;
+  tiers.forEach((t, i) => {
+    box.querySelectorAll("time")[i].textContent = state.use_gpu === false || engine ? "" : `约 ${span(timeFor(picked ? picked.ratio : 16 / 9, t.id, secs, refs.length))}`;
     if (t.id === tier && $("tier-note").textContent !== tierNote(t)) $("tier-note").textContent = tierNote(t);
   });
-  const long = $("lengths");
+  const long = $("lengths"), sizes = $("sizes");
   secs = canDo(secs);
   if (long.dataset.ids !== lengths().join()) {
     long.dataset.ids = lengths().join();
     long.replaceChildren(lengthRow(drawEstimate));
   }
   long.querySelectorAll("input").forEach((r) => { r.checked = +r.value === secs; });
+  const pick = long.querySelector("select");
+  if (pick) pick.value = String(secs);
+  if (sizes) {
+    const key = sizeList().join();
+    sizes.hidden = sizeList().length < 2;
+    if (sizes.dataset.ids !== key) {
+      sizes.dataset.ids = key;
+      sizes.replaceChildren(sizeRow(drawEstimate) || "");
+    }
+    sizes.querySelectorAll("input").forEach((r) => { r.checked = r.value === pickedSize(); });
+  }
 }
 
 const goText = () => (state?.use_gpu !== false && !engine && state?.queue.hold ? "先排队" : "开始生成");
@@ -228,29 +241,35 @@ function drawEngines() {
   if (!box) return;
   syncEngine();
   const list = channelList();
-  box.hidden = state.use_gpu === false ? list.length < 2 : !list.length;
-  if (!list.length) return;
+  const choice = state.use_gpu ? list.length || engine === null : list.length > 1 || (engine === null && list.length);
+  box.hidden = !choice;
+  if (!choice) return;
   const field = $("engines");
-  const key = list.map((c) => `${c.id}:${c.name}`).join();
+  const key = state.use_gpu + list.map((c) => `${c.id}:${c.name}`).join();
   if (field.dataset.ids !== key) {
     field.dataset.ids = key;
-    field.replaceChildren(el("legend", { className: "sr", textContent: "用哪边生成" }), ...engineOptions(drawEstimate));
+    field.replaceChildren(el("legend", { className: "sr", textContent: "用哪边生成" }), ...engineOptions(() => { drawEstimate(); drawCrop(); }));
   }
   field.querySelectorAll("input").forEach((r) => { r.checked = r.value === engine; });
-  const note = !state.use_gpu ? "提交后直接开始，不排队。" : engine ? "这条交给外面的接口，直接开始，不排队。画质仍决定画面大小。" : "用显卡生成，要排队。";
-  if ($("engine-note").textContent !== note) $("engine-note").textContent = note;
 }
 
 function drawEstimate() {
   if (!state) return;
   drawEngines();
+  routeNotice($("offline"), misses > 1);
+  if (!busy) $("submit").disabled = misses > 1 || !canSubmit();
   drawTiers();
+  if (!validEngine(engine)) {
+    $("estimate").replaceChildren(el("a", { href: "/my-config", textContent: "选择出片方式" }));
+    return;
+  }
   const { wait_s: wait, count, people, cold_s: cold, boot, hold } = state.queue;
   if (!state.use_gpu || engine) {
     if (!busy) $("submit").textContent = "开始生成";
-    const notes = lengthNote() ? [lengthNote()] : [];
-    notes.push("直接开始，不排队");
-    $("estimate").replaceChildren(`${notes.join("，")}。预计 `, el("b", { textContent: span(apiSeconds()) }), " 后做好");
+    const bill = billNote(picked ? picked.ratio : 16 / 9);
+    const notes = [bill || "直接开始，不排队"];
+    if (lengthNote()) notes.unshift(lengthNote());
+    $("estimate").replaceChildren(`${notes.join("。")}。预计 `, el("b", { textContent: span(apiSeconds()) }), " 后做好");
     return;
   }
   if (!busy) $("submit").textContent = goText();
@@ -269,7 +288,7 @@ function drawEstimate() {
 function button(text, action, { main, name, oops, ask } = {}) {
   const node = el("button", { type: "button", className: main ? "main" : "calm" }, ...(name ? [icon(name)] : []), text);
   node.addEventListener("click", async () => {
-    if (ask && !sure(node, ask)) return;
+    if (ask && !sure(node, typeof ask === "function" ? ask() : ask)) return;
     node.disabled = true;
     if (oops) oops.textContent = "";
     try { await action(); } catch (e) { if (oops) oops.textContent = e.message; else say(e.message); }
@@ -292,9 +311,7 @@ async function again(job) {
   form.append("from_job", job.id);
   form.append("prompt", job.prompt);
   form.append("tier", state.tiers.some((t) => t.id === job.tier) ? job.tier : state.tiers[0].id);
-  form.append("seconds", canDo(job.seconds));
-  if (job.channel && channelList().some((c) => c.id === job.channel)) form.append("channel", job.channel);
-  else appendEngine(form);
+  retryOptions(form, job);
   for (const blob of await refsOf(job)) form.append("ref", blob, "ref");
   const made = await send("/api/jobs", form);
   $("view").close();
@@ -352,7 +369,7 @@ function sync(box, jobs, make) {
 
 // ---------- 正在做和排队 ----------
 
-const stalled = (job) => misses > 1 || (!state.online && !job.hold);
+const stalled = (job) => misses > 1 || (!job.channel && !state.online && !job.hold);     // 接口任务不管显卡在不在
 
 function drawLive() {
   const running = state.jobs.filter((j) => j.status === "running");
@@ -369,11 +386,11 @@ function drawLive() {
   queued.forEach((job, i) => drawWait($("queue").children[i], job));
 }
 
-const spec = (job) => `${job.mine ? "" : `${job.owner}，`}${job.channel_name ? `${job.channel_name}，` : ""}${job.tier_label} ${job.width}×${job.height}，${job.seconds} 秒${job.refs ? `，参考图 ${job.refs} 张` : ""}`;
+const spec = (job) => `${job.mine ? "" : `${job.owner}，`}${job.channel_name ? `${job.channel_name}，` : ""}${job.tier_label} ${job.out_label || `${job.width}×${job.height}`}，${job.seconds} 秒${job.refs ? `，参考图 ${job.refs} 张` : ""}`;
 
 function buildRun(job) {
   const src = media(job, "frame"), oops = el("p", { className: "oops", role: "alert" });
-  const quit = button("取消制作", async () => { await send(`/api/jobs/${job.id}/cancel`); await poll(); }, { oops, ask: "确定取消？" });
+  const quit = button("取消制作", async () => { await send(`/api/jobs/${job.id}/cancel`); await poll(); }, { oops, ask: () => quitAsk(state.jobs.find((j) => j.id === job.id) || job) });
   const lit = el("div", { className: "fit lit" }, el("img", { className: "dim", src, alt: "" }),
     el("img", { className: "color", src, alt: "" }), el("div", { className: "beam" }));
   const node = el("article", { className: "run" }, lit,
@@ -390,15 +407,19 @@ function buildRun(job) {
 function drawRun(node, job) {
   const [label, big, meta] = [".label", ".big", ".meta"].map((s) => node.querySelector(s));
   const wait = Math.max(1, left(job.remaining_s || 0));
-  node.querySelector(".foot button").hidden = !!job.stopping;
+  node.querySelector(".foot button").hidden = !!job.stopping || !!job.sent;
   if (job.stopping && !stalled(job)) {
     label.textContent = "不做这条了";
     big.textContent = "正在取消";
-    meta.textContent = job.channel || !state.me.admin ? "停下手里这一步就好，不占每天的条数" : "显卡停下手里这一步就好，不占每天的条数";
+    meta.textContent = job.channel ? "这边不再等了，对方可能照样扣费" : !state.me.admin ? "停下手里这一步就好，不占每天的条数" : "显卡停下手里这一步就好，不占每天的条数";
   } else if (stalled(job)) {
     label.textContent = "暂时收不到进度";
     big.textContent = "稍等";
     meta.textContent = "恢复后会自动接着显示";
+  } else if (!job.remaining_s) {      // 接口比平时慢，又没报进度，不编一个时间
+    label.textContent = "正在生成中";
+    big.textContent = "请稍后";
+    meta.textContent = job.sent ? "已经提交，不能中断，离开页面也会做完" : "正在生成中，请稍后";
   } else {
     const waiting = job.phase === "waiting_gpu";
     label.textContent = waiting && state.me.admin ? "正在等显卡，拿到后还要约" : "还要约";
@@ -421,21 +442,21 @@ function drawRun(node, job) {
   }
   const list = node.querySelector(".phases");
   if (job.phase === "loading") list.dataset.cold = "yes";
-  const rows = [...(job.boot || job.phase === "waiting_gpu" ? [["waiting_gpu", state.me.admin ? "等显卡空出来" : "等开始"], ["booting", state.me.admin ? "显卡开机" : "正在准备"]] : []),
+  const rows = job.channel ? API_STEPS.map((r) => [...r]) : [...(job.boot || job.phase === "waiting_gpu" ? [["waiting_gpu", state.me.admin ? "等显卡空出来" : "等开始"], ["booting", state.me.admin ? "显卡开机" : "正在准备"]] : []),
     list.dataset.cold || job.boot ? ["loading", "加载模型"] : ["preparing", "准备画面"],
     ["sampling", "画出每一帧"], ["finishing", "合成画面和声音"]];
   if (job.phase === "fetching") rows.at(-1)[1] = "取回成片";
-  const at = rows.findIndex(([k]) => k === (job.phase === "fetching" ? "finishing" : job.phase));
+  const at = rows.findIndex(([k]) => k === (job.phase === "fetching" && !job.channel ? "finishing" : job.phase));
   const key = `${rows.map((r) => r[1]).join()} ${at}`;
   if (list.dataset.key !== key) {
     list.dataset.key = key;
     list.replaceChildren(...rows.map(([k, text], i) => {
-      const row = el("li", { className: i < at ? "past" : i === at ? "now" : "" }, ...(i < at ? [icon("check")] : []), text, ...(k === "sampling" ? [el("b")] : []));
+      const row = el("li", { className: i < at ? "past" : i === at ? "now" : "" }, ...(i < at ? [icon("check")] : []), text, ...(k === "sampling" || k === "remote" ? [el("b")] : []));
       if (i === at) row.setAttribute("aria-current", "step");
       return row;
     }));
   }
-  list.querySelector("b").textContent = job.phase === "sampling" ? `${percent}%` : "";
+  list.querySelector("b").textContent = percent && (job.phase === "sampling" || job.phase === "remote") ? `${percent}%` : "";
 }
 
 function buildWait(job) {
@@ -627,20 +648,13 @@ addEventListener("hashchange", () => {
 // ---------- 整页 ----------
 
 function render() {
-  const off = $("offline");
-  const lost = misses > 1;
-  off.hidden = !(lost || (state && state.me?.admin && state.use_gpu !== false && gpuNote()) || (state && !state.online));
-  off.textContent = lost ? "连不上服务，正在自动重连，请检查一下网络。"
-    : state?.me?.admin && state.use_gpu !== false && state.online ? gpuNote()
-    : (state?.offline_reason || "现在还不能生成，请稍后再试。") + "做好的作品可以照常看。";
-  if (!state) return;
+  if (!state) return routeNotice($("offline"), misses > 1);
   syncEngine();
   $("me").textContent = state.me.name;
   drawGpu(poll, say);
   const { used, limit } = state.today;
   $("today").textContent = limit === null ? `今天做了 ${used} 条` : `今天还能做 ${Math.max(0, limit - used)} 条`;
   tally($("prompt"), $("tally"));
-  if (!busy) $("submit").disabled = lost || (state.use_gpu !== false && !engine && !state.online) || (state.use_gpu === false && !engine);
 
   for (const job of state.jobs) if (doing?.has(job.id) && job.status === "done") fresh.add(job.id);
   doing = new Set(state.jobs.filter(active).map((j) => j.id));
@@ -686,6 +700,7 @@ $("composer").addEventListener("submit", async (event) => {
   form.append("tier", tier);
   form.append("seconds", secs);
   appendEngine(form);
+  appendSize(form);
   for (const r of refs) form.append("ref", r.blob, "ref");
   const go = $("submit");
   busy = go.disabled = true;
@@ -699,7 +714,8 @@ $("composer").addEventListener("submit", async (event) => {
   } catch (e) {
     say(e.message);
   }
-  busy = go.disabled = false;
+  busy = false;
+  go.disabled = !canSubmit() || misses > 1;
   go.textContent = goText();
 });
 

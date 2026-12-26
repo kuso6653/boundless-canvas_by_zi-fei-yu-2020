@@ -1,5 +1,5 @@
 Copyright 2014-2021 Adobe (http://www.adobe.com/), with Reserved Font Name 'Source'.
-Noto Sans SC, subset for this site by src/build_font.py.
+Noto Sans SC, subset for this site by scripts/build_font.py.
 
 This Font Software is licensed under the SIL Open Font License, Version 1.1.
 This license is copied below, and is also available with a FAQ at:

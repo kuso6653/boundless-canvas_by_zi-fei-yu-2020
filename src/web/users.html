@@ -1,0 +1,65 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="color-scheme" content="light dark">
+<title>用户管理 - 让图动起来</title>
+<link rel="icon" href="/static/icon.svg" type="image/svg+xml">
+<link rel="stylesheet" href="/static/font/font.css">
+<link rel="stylesheet" href="/static/css/base.css">
+<link rel="stylesheet" href="/static/css/users.css">
+<script src="/static/js/common.js" defer></script>
+<script src="/static/js/users.js" defer></script>
+</head>
+<body>
+<header class="bar">
+  <a class="brand" href="/"><img src="/static/icon.svg" alt="">让图动起来</a>
+  <nav class="tabs" aria-label="页面"><a href="/">创作</a><a href="/board">画布</a><a href="/my-config">我的配置</a><a href="/admin" aria-current="page">管理</a></nav>
+  <span id="me"></span><button class="quiet" id="logout">退出</button>
+</header>
+<main>
+  <a class="back" href="/admin"><svg class="icon" aria-hidden="true"><use href="/static/icons.svg#left"/></svg>管理概览</a>
+  <header class="heading">
+    <h1>用户管理</h1>
+    <button class="main" id="add" disabled><svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M5 12h14M12 5v14"/></svg>添加用户</button>
+  </header>
+  <section class="gate" aria-label="注册设置">
+    <div class="still" aria-hidden="true"></div>
+    <div><h2>开放注册</h2><p id="policy">正在读取注册设置…</p></div>
+    <label class="toggle"><span id="gate-label"></span><input type="checkbox" role="switch" aria-label="开放注册" id="registration" disabled></label>
+  </section>
+  <p id="feedback" role="status" hidden></p>
+  <section class="panel" aria-label="用户列表">
+    <header class="tools">
+      <h2>全部用户 <span id="count"></span></h2>
+      <label class="find"><svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><circle cx="10" cy="10" r="7"/><path d="m15 15 6 6"/></svg><input type="search" id="search" placeholder="搜索用户名" aria-label="搜索用户名"></label>
+      <select id="filter" aria-label="筛选用户"><option value="all">全部状态</option><option value="enabled">已启用</option><option value="disabled">已停用</option><option value="unassigned">未授权站内资源</option><option value="gpu">已授权显卡</option><option value="shared">已授权共享接口</option></select>
+    </header>
+    <div class="line legend" aria-hidden="true"><span>用户</span><span>账号状态</span><span>站内授权</span><span>今日额度</span><span>最近活跃</span><span>操作</span></div>
+    <div id="list"></div>
+    <p id="empty" hidden>没有匹配的账号，试试其他用户名或筛选条件。</p>
+    <footer>每 5 秒视频计 1 份额度。个人接口由<a href="/admin">管理概览</a>中的「允许用户自配接口」统一控制。</footer>
+  </section>
+</main>
+<dialog id="editor" aria-labelledby="title">
+  <form id="account" autocomplete="off">
+    <header><h2 id="title"></h2><button type="button" class="quiet close" aria-label="关闭"><svg class="icon" aria-hidden="true"><use href="/static/icons.svg#x"/></svg></button></header>
+    <fieldset id="fields">
+      <label id="name-row">用户名<input id="username" required maxlength="12" placeholder="最多 12 个字" autocomplete="off"></label>
+      <label><span id="password-label">密码</span><input id="password" type="password" minlength="8" maxlength="128" autocomplete="new-password"></label>
+      <p id="reset-note">重置密码会退出所有设备，并清除个人接口和默认选择。</p>
+      <label class="quota">每日额度<input type="number" id="daily" min="1" max="100" placeholder="不限"><small>留空不限</small></label>
+      <div class="rights">
+        <label>站内显卡<small>按队列生成</small><input type="checkbox" role="switch" id="gpu"></label>
+        <label>共享接口<small>由站点付费</small><input type="checkbox" role="switch" id="shared"></label>
+        <label id="enabled-row">启用账号<small>停用后无法登录</small><input type="checkbox" role="switch" id="enabled"></label>
+      </div>
+    </fieldset>
+    <p id="warning" hidden>此操作无法撤销。该用户会立即退出登录，个人接口和密钥将被清除。已有作品和画布保留，用户名不能再次注册。</p>
+    <p class="problem" id="error" role="alert" hidden></p>
+    <footer><button type="button" class="calm close">取消</button><button class="main" id="save">保存</button></footer>
+  </form>
+</dialog>
+</body>
+</html>

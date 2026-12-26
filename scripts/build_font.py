@@ -1,6 +1,6 @@
 """从思源黑体（Noto Sans SC，SIL OFL 1.1）切出网页自带的字体。改了界面文案后重跑一次。
 
-用法：python src/build_font.py [NotoSansSC-VF.ttf]，需要 fonttools 和 brotli。
+用法：python scripts/build_font.py [NotoSansSC-VF.ttf]，需要 fonttools 和 brotli。
 界面用到的字切成一小份，每次都加载；其余常用字切成几份，用户写到时浏览器才下载。
 """
 import re
@@ -11,8 +11,8 @@ from fontTools import subset
 from fontTools.ttLib import TTFont
 from fontTools.varLib import instancer
 
-HERE = Path(__file__).resolve().parent
-OUT = HERE / "web" / "static" / "font"
+SRC = Path(__file__).resolve().parents[1] / "src"
+OUT = SRC / "web" / "static" / "font"
 
 
 def common():
@@ -32,7 +32,7 @@ def ranges(codes):
 
 
 def main(source):
-    files = [*HERE.glob("web/*.html"), *HERE.glob("web/static/*.js"), *HERE.glob("*.py")]
+    files = [*SRC.glob("web/*.html"), *SRC.glob("web/static/js/*.js"), *SRC.glob("*.py")]
     text = "".join(p.read_text(encoding="utf-8") for p in files if not p.name.startswith("build_"))
     ui = {ord(c) for c in re.findall(r"[^\x00-\x1f]", text)} | set(range(0x20, 0x7F)) | {ord(c) for c in "，。、；：？！「」“”‘’（）…—·×÷％"}
     rest = sorted(common() - ui)

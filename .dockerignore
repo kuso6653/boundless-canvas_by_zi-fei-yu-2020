@@ -10,4 +10,11 @@ data
 config.json
 tests
 *.md
-deploy
+docs/
+scripts/
+deploy/*
+!deploy/gateway_config.example.json
+**/personal.key
+**/personal-channels.json
+**/channels.json
+**/colab-token.json
