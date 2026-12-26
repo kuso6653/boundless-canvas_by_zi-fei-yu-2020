@@ -4,9 +4,9 @@
 
 出片有两条路。用自己的显卡时要排队，一次一条。共享接口和个人接口都能直接提交，显卡关闭时也能用。
 
-[![点击观看完整录屏，了解如何从首帧生成视频并在画布中续拍](docs/screenshots/create.png)](docs/demo/site-tour.webm)
+[![点击播放完整录屏，了解如何从首帧生成视频并在画布中续拍](docs/screenshots/create.png)](https://cdn.jsdelivr.net/gh/zi-fei-yu-2020/h3-video@a0bec76a74ab7ee641c5abf659ba9f01ccb7eea6/docs/demo/site-tour.mp4)
 
-[观看完整操作录屏](docs/demo/site-tour.webm) · 13 分 29 秒 · 约 76 MB · 无声
+[▶ 在线播放完整录屏](https://cdn.jsdelivr.net/gh/zi-fei-yu-2020/h3-video@a0bec76a74ab7ee641c5abf659ba9f01ccb7eea6/docs/demo/site-tour.mp4) · 13 分 29 秒 · 无声　[下载原画质 WebM（约 76 MB）](https://raw.githubusercontent.com/zi-fei-yu-2020/h3-video/a0bec76a74ab7ee641c5abf659ba9f01ccb7eea6/docs/demo/site-tour.webm)
 
 录屏展示了注册登录、用户管理和接口配置的完整流程。创作页先用共享接口生成第一段视频，再在画布中用个人接口从尾帧续拍，最后将两段视频合并导出。
 
