@@ -63,9 +63,9 @@ async function read(url) {
   return res.json();
 }
 
-async function refresh() {
+async function refresh(initial) {
   const current = ++requestId;
-  const info = await read(directory);
+  const info = initial || await read(directory);
   if (current !== requestId) return;
   defaultDaily = info.default_daily;
   roster = info.users.sort((a, b) => b.admin - a.admin || a.disabled - b.disabled || (b.joined || 0) - (a.joined || 0));
@@ -153,9 +153,10 @@ $("logout").onclick = async () => {
 };
 
 async function init() {
-  state = await read("/api/state");
+  state = initialState() || await read("/api/state?summary=1");
   $("me").textContent = state.me.name;
-  await refresh();
+  await refresh(state.directory);
+  delete state.directory;
   // 从其他页面回来时更新刚注册的用户，保留正在填写的表单。
   document.addEventListener("visibilitychange", () => {
     if (!document.hidden && !editor.open && !$("registration").disabled) {

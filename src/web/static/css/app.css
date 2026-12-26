@@ -90,6 +90,13 @@ html:has(.view[open]) { overflow: hidden; scrollbar-gutter: auto; }
 .everyone:hover { color: var(--ink); }
 .everyone input { width: 16px; height: 16px; accent-color: var(--light-deep); }
 .live, .works { margin-bottom: 36px; }
+.works { scroll-margin-top: 76px; }
+.pager { display: flex; align-items: center; justify-content: center; gap: 14px; margin: 24px auto 0; font-size: var(--t-s); color: var(--soft); font-variant-numeric: tabular-nums; }
+.pager button { display: inline-flex; align-items: center; justify-content: center; gap: 4px; min-height: 44px; padding: 0 14px; border-radius: var(--r-m); background: var(--panel); box-shadow: var(--shade-s); color: var(--ink); }
+.pager button:hover:enabled { background: var(--well); }
+.pager button:disabled { opacity: .42; box-shadow: none; }
+.pager span { min-width: 4em; text-align: center; }
+.works[aria-busy="true"] .pager span { color: var(--light-deep); }
 
 /* ---------- 正在做的那条 ---------- */
 
@@ -143,16 +150,15 @@ html:has(.view[open]) { overflow: hidden; scrollbar-gutter: auto; }
 .flash { animation: flash 1.6s var(--ease); }
 @keyframes flash { from { box-shadow: 0 0 0 4px var(--light); } }
 
-/* ---------- 作品墙：每行铺满，保留各自的横竖比例，最后一行不拉大 ---------- */
+/* ---------- 作品墙：桌面每页三列两行，末行保持列宽 ---------- */
 
-.wall { --row: 220px; display: flex; flex-wrap: wrap; gap: 20px 16px; }
-.wall::after { content: ""; flex: 100000 1 0; }
-.tile { position: relative; flex: calc(var(--ratio) * 100) 1 calc(var(--ratio) * var(--row)); min-width: 0; }
-.frame { position: relative; aspect-ratio: var(--ratio); border-radius: var(--r-m); overflow: hidden; background: var(--well); box-shadow: var(--shade-s); isolation: isolate; transition: box-shadow 200ms; }
+.wall { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); align-items: start; gap: 20px 16px; }
+.tile { position: relative; min-width: 0; }
+.frame { position: relative; aspect-ratio: 7 / 4; border-radius: var(--r-m); overflow: hidden; background: var(--well); box-shadow: var(--shade-s); isolation: isolate; transition: box-shadow 200ms; }
 .tile:hover .frame { box-shadow: var(--shade); }
 .open { position: absolute; inset: 0; width: 100%; border-radius: inherit; }
 .open:focus-visible { outline-offset: -4px; outline-color: var(--on-scrim); box-shadow: inset 0 0 0 6px var(--scrim); }
-.frame img, .frame video { position: absolute; inset: 0; object-fit: cover; }
+.frame img, .frame video { position: absolute; inset: 0; object-fit: contain; }
 .tile.pale .frame img { filter: grayscale(1); opacity: .5; }
 .over { position: absolute; inset: auto 0 0; display: flex; justify-content: flex-end; gap: 8px; padding: 40px 10px 20px; background: linear-gradient(transparent, var(--veil)); color: var(--on-scrim); opacity: 0; transition: opacity 180ms; pointer-events: none; }
 .tile:hover .over, .tile:focus-within .over, .tile.failed .over { opacity: 1; }
@@ -171,11 +177,8 @@ html:has(.view[open]) { overflow: hidden; scrollbar-gutter: auto; }
 .cap p + p { color: var(--soft); font-size: var(--t-xs); font-variant-numeric: tabular-nums; }
 .failed .cap p + p { color: var(--bad); }
 
-/* 作品还少的时候，最后一行剩下的地方给同一张图的新写法；只有一两条时再放大一点 */
-.wall.few { --row: 300px; }
-.wall:has(.retake)::after { display: none; }
-.wall.few .tile { flex-grow: 0; }
-.retake { flex: 100000 1 280px; min-width: 0; margin-bottom: 48px; display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, max(210px, 34%)), 1fr)); grid-template-rows: auto; grid-auto-rows: minmax(52px, 1fr); padding: 18px 10px 10px; border-radius: var(--r-m); background: var(--sky); color: var(--on-sky); }
+/* 提示卡单独占一行，不参与作品的列宽计算。 */
+.retake { grid-column: 1 / -1; min-width: 0; display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, max(210px, 34%)), 1fr)); grid-template-rows: auto; grid-auto-rows: minmax(52px, 1fr); padding: 18px 10px 10px; border-radius: var(--r-m); background: var(--sky); color: var(--on-sky); }
 .retake h3 { grid-column: 1 / -1; padding: 0 12px 8px; font-size: 18px; }
 .retake button { min-width: 0; padding: 6px 12px; border-radius: var(--r-s); text-align: left; line-height: 1.45; transition: background-color var(--quick); }
 .retake button:hover { background: color-mix(in srgb, var(--on-sky) 11%, transparent); }
@@ -213,9 +216,11 @@ html:has(.view[open]) { overflow: hidden; scrollbar-gutter: auto; }
 
 .shelf footer { padding: 40px 0 28px; color: var(--soft); font-size: var(--t-xs); }
 
-@container (max-width: 800px) {
-  .wall { --row: 182px; }
-  .wall.few { --row: 240px; }
+@container (max-width: 710px) {
+  .wall { column-gap: 10px; }
+  .over { gap: 4px; padding: 12px 6px 16px; }
+  .over button.armed { padding: 0 8px; }
+  .over:has(.armed) > :is(button, a):not(.armed) { visibility: hidden; width: 0; }
 }
 
 /* ---------- 大图查看 ---------- */
@@ -288,6 +293,7 @@ html:has(.view[open]) { overflow: hidden; scrollbar-gutter: auto; }
   .view[open] { grid-template-columns: minmax(0, 1fr) 340px; }
 }
 @media (max-width: 960px) {
+  .works { scroll-margin-top: 12px; }
   :root { --gutter: 16px; }
   .bar { position: static; flex-wrap: wrap; height: auto; padding-block: 12px; }
   .gpu { order: 9; flex-wrap: wrap; width: 100%; margin: 0; }
@@ -319,9 +325,9 @@ html:has(.view[open]) { overflow: hidden; scrollbar-gutter: auto; }
   .wait { gap: 0 12px; padding-right: 12px; }
   .wait .pic { width: 72px; }
   .wait p { white-space: normal; display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; }
-  .wall, .wall.few { --row: 150px; gap: 16px 10px; }
-  .wall.few .tile { flex-grow: 1; }
-  .retake { margin-bottom: 0; }
+  .wall { grid-template-columns: minmax(0, 1fr); }
+  .frame { aspect-ratio: var(--ratio); }
+  .pager { gap: 6px; }
   .examples { flex-direction: column; gap: 24px; }
   .parts { grid-template-columns: minmax(0, 1fr); }
   .part button { min-height: 44px; }

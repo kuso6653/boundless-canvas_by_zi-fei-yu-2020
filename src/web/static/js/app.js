@@ -40,19 +40,54 @@ function say(text) {
 
 // ---------- 轮询 ----------
 
-async function poll() {
+let requestId = 0;
+async function poll({ page = state?.gallery.page || 1, focus = opened || wanted, preview, flip = false } = {}) {
+  const request = ++requestId;
   clearTimeout(timer);
+  $("works").ariaBusy = String(flip);
   try {
-    const reply = await fetch("/api/state", { signal: AbortSignal.timeout(15000) });
-    if (reply.status === 401) return location.replace("/login");
-    if (!reply.ok) throw new Error(reply.status);
-    state = await reply.json();
+    let next = initialState();
+    if (!next || (focus && !next.jobs.some((j) => j.id === focus))) {
+      const params = new URLSearchParams({ page });
+      if (focus) params.set("focus", focus);
+      if (submitted.size) params.set("watch", [...submitted.keys()].join());
+      const reply = await fetch("/api/state?" + params, { signal: AbortSignal.timeout(15000) });
+      if (reply.status === 401) return location.replace("/login");
+      if (!reply.ok) throw new Error(reply.status);
+      next = await reply.json();
+      // 翻页时保留原来的卡片，给新封面一点解码时间，慢网时不一直等图。
+      if (flip && request === requestId) {
+        const covers = next.gallery.ids.map((id) => {
+          const img = new Image();
+          img.src = media({ id }, "frame");
+          return img.decode();
+        });
+        await Promise.race([Promise.allSettled(covers), new Promise((resolve) => setTimeout(resolve, 220))]);
+      }
+    }
+    if (request !== requestId) return;
+    state = next;
     stateAt = performance.now();
     misses = 0;
+    $("page-error").hidden = true;
+    if (preview && next.gallery.ids.includes(focus) && preview.from === opened) {
+      opened = focus;
+      fresh.delete(focus);
+      if (!$("view").open) $("view").showModal();
+      $("view").focus();
+    }
+    syncAddress();
   } catch {
+    if (request !== requestId) return;
     misses++;
+    if (flip) $("page-error").hidden = false;
   }
-  render();
+  $("works").ariaBusy = "false";
+  render(preview?.wait);
+  if (flip && !misses && !$("works").hidden && $("works").getBoundingClientRect().top < 0) {
+    $("works").scrollIntoView({ block: "start" });
+  }
+  if (request !== requestId) return;
   const working = state && state.jobs.some(active);
   clearTimeout(timer);
   timer = setTimeout(poll, document.hidden ? (working ? 8000 : 30000) : 2500);
@@ -298,7 +333,7 @@ async function revise(job, text = job.prompt) {
 }
 
 const madeAt = (job) => day(job.created * 1000);
-const works = () => state.jobs.filter((j) => !active(j));
+const works = () => state.jobs.filter((j) => state.gallery.ids.includes(j.id));
 
 // 按编号和状态复用已有的节点：没变的不动，正在播放的预览和焦点就不会被轮询打断
 function sync(box, jobs, make) {
@@ -441,9 +476,29 @@ function figures(seconds, exact) {      // 数字大、单位小
 
 // ---------- 作品墙 ----------
 
+function syncAddress() {
+  const url = new URL(location.href);
+  if (state.gallery.page > 1) url.searchParams.set("page", state.gallery.page);
+  else url.searchParams.delete("page");
+  url.hash = opened || wanted;
+  if (url.href !== location.href) history.replaceState(null, "", url);
+}
+
+function flipPage(by) {
+  if ($("works").ariaBusy !== "true") poll({ page: state.gallery.page + by, flip: true });
+}
+$("page-prev").onclick = () => flipPage(-1);
+$("page-next").onclick = () => flipPage(1);
+
 function drawWall() {
   const wall = $("wall"), all = works();
-  $("count").textContent = `${all.length} 条`;
+  const { page, pages, total } = state.gallery;
+  $("count").textContent = `${total} 条`;
+  $("pager").hidden = pages < 2;
+  $("page-prev").disabled = page === 1;
+  $("page-next").disabled = page === pages;
+  const text = `${page} / ${pages}`;
+  if ($("page-number").textContent !== text) $("page-number").textContent = text;
   sync(wall, all, tile);
   all.forEach((job, i) => {
     const node = wall.children[i], tag = node.querySelector(".tag");
@@ -452,11 +507,9 @@ function drawWall() {
     tag.textContent = mark;
     tag.hidden = !mark;
   });
-  // 作品还少、最后一行空着一大块时，补上同一张图的新写法
+  // 作品少时在列表下方补上同一张图的新写法。
   const seed = all.find((j) => j.status === "done" && j.mine);
-  const spare = !!seed && all.length < 4;
-  const few = spare && all.reduce((sum, j) => sum + j.width / j.height, 0) < 2.2;
-  wall.classList.toggle("few", few);
+  const spare = !!seed && total < 4;
   const card = wall.querySelector(".retake");
   if (card && (!spare || card.dataset.from !== seed.id)) card.remove();
   if (spare && !wall.querySelector(".retake")) wall.append(retake(seed));
@@ -513,9 +566,12 @@ function tile(job) {
 // ---------- 大图查看 ----------
 
 function look(id, wait = false) {
+  if (!state.gallery.ids.includes(id)) {
+    return poll({ focus: id, preview: { from: opened, wait } });
+  }
   opened = id;
   fresh.delete(id);
-  history.replaceState(null, "", `#${id}`);
+  syncAddress();
   if (!$("view").open) $("view").showModal();
   $("view").focus();
   drawView(wait);
@@ -523,16 +579,18 @@ function look(id, wait = false) {
 
 function turn(by) {
   const all = works(), next = all[all.findIndex((j) => j.id === opened) + by];
-  if (next) look(next.id);
+  const id = next?.id || (by < 0 ? state.gallery.prev : state.gallery.next);
+  if (id) look(id);
 }
 
 function drawView(wait = false) {
   if (!$("view").open) return;
   const all = works(), i = all.findIndex((j) => j.id === opened), job = all[i];
   if (!job) return $("view").close();
-  $("place").textContent = `第 ${i + 1} 条，共 ${all.length} 条`;
-  $("prev").disabled = i === 0;
-  $("next").disabled = i === all.length - 1;
+  const { start, total } = state.gallery;
+  $("place").textContent = `第 ${start + i + 1} 条，共 ${total} 条`;
+  $("prev").disabled = start + i === 0;
+  $("next").disabled = start + i === total - 1;
   // 只有换了作品或状态变了才重建，否则正在播放的视频会被打断
   const key = `${job.id} ${job.status} ${job.video}`;
   if ($("mat").dataset.key === key) return;
@@ -586,7 +644,7 @@ $("view").addEventListener("close", () => {
   opened = "";
   delete $("mat").dataset.key;
   $("mat").replaceChildren();         // 停掉声音
-  history.replaceState(null, "", location.pathname);
+  syncAddress();
   node?.focus({ preventScroll: true });
   node?.scrollIntoView({ block: "nearest" });
   if (state) render();
@@ -605,7 +663,9 @@ function follow() {         // 地址里的 #作品编号
 }
 addEventListener("hashchange", () => {
   wanted = decodeURIComponent(location.hash.slice(1));
-  if (state && wanted && wanted !== opened) follow();
+  if (!state || !wanted || wanted === opened) return;
+  if (state.jobs.some((j) => j.id === wanted)) follow();
+  else poll({ focus: wanted });
 });
 
 // ---------- 整页 ----------
@@ -631,7 +691,7 @@ function showCompleted() {
   if (preview && !opened && !document.querySelector("dialog[open]")) look(preview, true);
 }
 
-function render() {
+function render(wait = false) {
   if (!state) return routeNotice($("offline"), misses > 1);
   syncEngine();
   $("me").textContent = state.me.name;
@@ -647,10 +707,10 @@ function render() {
   drawCrop();
   drawLive();
   drawWall();
-  drawView();
+  drawView(wait);
   const all = works(), empty = !state.jobs.length;
   $("works").hidden = !all.length;
-  $("guide").hidden = all.length > 3;
+  $("guide").hidden = state.gallery.total > 3;
   $("hello").hidden = !empty;
   $("more").hidden = empty;
   if (wanted) follow();

@@ -195,6 +195,34 @@ def test_page_assets_follow_content_changes(world, tmp_path, monkeypatch):
     assert admin.get("/").text != old
 
 
+def test_gallery_pages_and_initial_data(world):
+    w = world()
+    c, other = w.client("小明"), w.client("小红")
+    prompt = '</script><img src="/static/js/app.js">测试'
+    for i in range(63):
+        j = g.Job(f"{i:024x}", "小明", prompt, "standard", 768, 768, 1, i, status="done")
+        w.studio.jobs[j.id] = j
+    latest = j.id
+    j = g.Job("f" * 24, "小明", "pending", "standard", 768, 768, 1, 100, status="queued")
+    w.studio.jobs[j.id] = j
+    page = c.get("/?page=11")
+    assert prompt not in page.text and page.headers["cache-control"] == "no-store"
+    initial = json.loads(re.search(r'id="initial">(.*?)</script>', page.text)[1])
+    assert initial["gallery"]["page"] == 11 and initial["gallery"]["total"] == 63
+    assert [row["prompt"] for row in initial["jobs"]] == ["pending"] + [prompt] * 3
+    first = c.get("/api/state?page=1").json()
+    assert len(first["jobs"]) == 7 and len(first["gallery"]["ids"]) == 6
+    second = c.get("/api/state?page=2&watch=" + latest).json()
+    assert len(second["jobs"]) == 8 and second["gallery"]["ids"][0] == first["gallery"]["next"]
+    assert second["gallery"]["prev"] == first["gallery"]["ids"][-1]
+    assert c.get("/api/state?page=1&focus=" + initial["gallery"]["ids"][0]).json()["gallery"]["page"] == 11
+    assert other.get("/api/state?page=1&watch=" + latest).json()["jobs"] == []
+    assert c.get("/api/state?summary=1").json()["jobs"] == []
+    for key in initial["gallery"]["ids"]:
+        w.studio.jobs[key].deleted = 123
+    assert c.get("/api/state?page=11").json()["gallery"]["page"] == 10
+
+
 def test_login_cookie_and_wrong_password(world):
     w = world()
     c = w.client()

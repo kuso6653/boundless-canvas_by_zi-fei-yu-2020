@@ -191,7 +191,7 @@ async function load() {
     if (!reply.ok) throw new Error();
     return reply.json();
   };
-  const live = await get("/api/state");
+  const live = initialState() || await get("/api/state?summary=1");
   if (busy) return;
   if (state && live.me.name !== state.me.name) return location.reload();
   if (state && live.access.personal === state.access.personal) {
@@ -205,7 +205,8 @@ async function load() {
     }
     return;
   }
-  const mine = live.access.personal ? await get("/api/my-config") : { configured: false };
+  const mine = live.access.personal ? live.editor || await get("/api/my-config") : { configured: false };
+  delete live.editor;
   if (busy) return;
   reading++;
   state = live;

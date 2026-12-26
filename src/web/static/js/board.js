@@ -71,8 +71,8 @@ function absorb(live) {
   film = live.film;
 }
 
-async function openBoard(id, keepView) {
-  const full = await get(`/api/boards/${id}`);
+async function openBoard(id, keepView, initial) {
+  const full = initial || await get(`/api/boards/${id}`);
   for (const [k, v] of Object.entries(full.assets)) sizes.set(k, v);
   absorb(full);
   board = { id: full.id, name: full.name, rev: full.rev, cards: full.cards, story: full.story };
@@ -136,7 +136,7 @@ async function poll() {
   clearTimeout(timer);
   const asked = board?.id;
   try {
-    const next = await get("/api/state" + (asked ? `?board=${asked}` : ""));
+    const next = initialState() || await get("/api/state" + (asked ? `?board=${asked}` : ""));
     state = next;
     stateAt = performance.now();
     misses = 0;
@@ -1252,8 +1252,8 @@ $("menu").addEventListener("toggle", guard(async () => {
     return node;
   }));
 }));
-async function createBoard() {
-  const { boards } = await get("/api/boards");
+async function createBoard(boards) {
+  if (!boards) boards = (await get("/api/boards")).boards;
   let n = boards.length + 1;
   while (boards.some((b) => b.name === `画布 ${n}`)) n++;
   return (await send("/api/boards", { name: `画布 ${n}` })).id;
@@ -1274,8 +1274,14 @@ $("board-delete").addEventListener("click", guard(async () => {
 }));
 
 async function firstBoard(wanted) {
+  if ("first_board" in state) {
+    const full = state.first_board;
+    delete state.first_board;
+    if (!full) return openBoard(await createBoard([]));
+    if (!wanted || wanted === full.id) return openBoard(full.id, false, full);
+  }
   const { boards } = await get("/api/boards");
-  await openBoard(boards.find((b) => b.id === wanted)?.id || boards[0]?.id || await createBoard());
+  await openBoard(boards.find((b) => b.id === wanted)?.id || boards[0]?.id || await createBoard(boards));
 }
 
 $("logout").addEventListener("click", guard(async () => { await save(); await send("/api/logout"); location.replace("/login"); }));

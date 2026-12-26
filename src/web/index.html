@@ -80,6 +80,12 @@
         <p id="count"></p>
       </header>
       <div class="wall" id="wall"></div>
+      <nav class="pager" id="pager" aria-label="作品翻页" hidden>
+        <button type="button" id="page-prev"><svg class="icon" aria-hidden="true"><use href="/static/icons.svg#left"/></svg>上一页</button>
+        <span id="page-number" aria-live="polite"></span>
+        <button type="button" id="page-next">下一页<svg class="icon" aria-hidden="true"><use href="/static/icons.svg#right"/></svg></button>
+      </nav>
+      <p class="fact" id="page-error" role="status" hidden>暂时无法翻页，请重试。</p>
     </section>
 
     <section class="guide" id="guide" aria-labelledby="guide-title" hidden>
@@ -90,11 +96,11 @@
       <h2 class="more" id="more">换一张图试试</h2>
       <div class="examples" id="examples">
         <figure class="wide43">
-          <button type="button" data-src="/static/sample/train.jpg"><img src="/static/sample/train.jpg" alt="山谷里的红色小火车"><span class="tag">示例图片</span><span class="use">用这张图试试</span></button>
+          <button type="button" data-src="/static/sample/train.jpg"><img loading="lazy" src="/static/sample/train.jpg" alt="山谷里的红色小火车"><span class="tag">示例图片</span><span class="use">用这张图试试</span></button>
           <figcaption>小火车冒着白烟缓缓向前开，风车慢慢转动，镜头跟着车头平移，能听到车轮声和汽笛声。</figcaption>
         </figure>
         <figure class="wide169">
-          <button type="button" data-src="/static/sample/dragon.jpg"><img src="/static/sample/dragon.jpg" alt="云层下飞过群山的龙"><span class="tag">示例图片</span><span class="use">用这张图试试</span></button>
+          <button type="button" data-src="/static/sample/dragon.jpg"><img loading="lazy" src="/static/sample/dragon.jpg" alt="云层下飞过群山的龙"><span class="tag">示例图片</span><span class="use">用这张图试试</span></button>
           <figcaption>巨龙扇动翅膀向远处的城堡飞去，云层慢慢流动，镜头轻轻推近，能听到风声和远处的龙吟。</figcaption>
         </figure>
       </div>

@@ -22,11 +22,18 @@ async function read(url) {
 async function poll() {
   clearTimeout(timer);
   try {
-    state = await read("/api/state?everyone=1");
+    state = initialState() || await read("/api/state?everyone=1");
     stateAt = performance.now();
     misses = 0;
-    if (!channels || performance.now() - channelsAt > 20000) { await loadChannels(); channelsAt = performance.now(); }
-    if (performance.now() - membersAt > 15000) { members = (await read("/api/admin/users")).users.filter((u) => !u.admin); membersAt = performance.now(); }
+    if (state.admin_channels) {
+      channels = state.admin_channels;
+      members = state.directory.users.filter((u) => !u.admin);
+      channelsAt = membersAt = stateAt;
+      drawChannels();
+    } else {
+      if (!channels || performance.now() - channelsAt > 20000) { await loadChannels(); channelsAt = performance.now(); }
+      if (performance.now() - membersAt > 15000) { members = (await read("/api/admin/users")).users.filter((u) => !u.admin); membersAt = performance.now(); }
+    }
   } catch { misses++; }
   render();
   clearTimeout(timer);

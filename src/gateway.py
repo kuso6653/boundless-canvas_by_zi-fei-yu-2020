@@ -66,6 +66,7 @@ SOURCE_MAX_SIDE = 2688      # 存底图的最长边，够最大画布裁切
 REF_MAX_SIDE = 1536         # 参考图存多大。模型会缩到和画面差不多大，再大也用不上
 SESSION_DAYS = 30
 HISTORY = 60
+PAGE_SIZE = 6
 SILENT_PEAK = 0.001
 
 # A100 40GB 实测：5 秒视频、模型已加载时，(宽, 高, 步数) 对应的 (总耗时, 采样之后的收尾)。
@@ -1099,11 +1100,26 @@ class Studio:
             rows = self.timeline(user)[0]
             return [self.view(self.jobs[i], user, rows) for i in ids if i in self.jobs]
 
-    def state(self, user, everyone):
+    def state(self, user, everyone, *, page=0, focus="", watch=(), summary=False):
         with self.cond:
             rows, (count, wait, cold) = self.timeline(user)
-            shown = [j for j in self.jobs.values() if (everyone or j.owner == user.name) and j.status != "cancelled" and not j.deleted]
+            shown = [] if summary else [j for j in self.jobs.values() if (everyone or j.owner == user.name) and j.status != "cancelled" and not j.deleted]
             shown.sort(key=lambda j: j.created, reverse=True)
+            gallery = {}
+            if page:
+                # 进行中的任务始终可见，不占用作品页的六个位置。
+                ids = [j.id for j in shown if j.status in ("done", "failed")]
+                pages = max(1, (len(ids) + PAGE_SIZE - 1) // PAGE_SIZE)
+                page = ids.index(focus) // PAGE_SIZE + 1 if focus in ids else min(pages, max(1, page))
+                start = (page - 1) * PAGE_SIZE
+                visible = ids[start:start + PAGE_SIZE]
+                gallery["gallery"] = {"page": page, "pages": pages, "start": start, "total": len(ids),
+                                      "ids": visible, "prev": ids[start - 1] if start else None,
+                                      "next": ids[start + PAGE_SIZE] if page < pages else None}
+                needed = set(visible).union(watch)
+                shown = [j for j in shown if j.id in needed or j.status in ("queued", "running")]
+            else:
+                shown = shown[:HISTORY]
             tiers = [self._tier(t) for t in self.config.tiers]
             reason = None if self.online else getattr(self.backend, "offline_reason", None)
             if not user.admin and reason:
@@ -1137,7 +1153,7 @@ class Studio:
             return {"online": online, "offline_reason": reason, "use_gpu": allow_gpu, "gpu": gpu,
                     "access": {"gpu": user.gpu, "shared": user.shared, "gpu_enabled": self.prefs.use_gpu,
                                "personal": allow_personal, "personal_enabled": self.prefs.allow_personal},
-                    "jobs": [self.view(j, user, rows) for j in shown[:HISTORY]],
+                    **gallery, "jobs": [self.view(j, user, rows) for j in shown],
                     "channels": available, "default_channel": None if needs_choice else prefs.get("default"),
                     "needs_choice": needs_choice,
                     "shared_channels": self.channels.availability(), "queue": queue,
@@ -1497,7 +1513,7 @@ def make_backend(settings):
 _ASSET = re.compile(r'(?P<attr>(?:src|href)=")(?P<url>/static/[\w/-]+\.(?:css|js|svg))(?=["#])')
 
 
-def web_page(name):
+def web_page(name, initial=None):
     versions = {}
 
     def versioned(match):
@@ -1508,7 +1524,12 @@ def web_page(name):
         return f'{match["attr"]}{url}?v={versions[url]}'
 
     html = (WEB / name).read_text(encoding="utf-8")
-    return HTMLResponse(_ASSET.sub(versioned, html))
+    html = _ASSET.sub(versioned, html)
+    if initial is not None:
+        # 只在已鉴权的 no-store 页面附带首屏数据，用户输入不能结束 JSON 标签。
+        data = json.dumps(initial, ensure_ascii=False, separators=(",", ":")).replace("<", "\\u003c")
+        html = html.replace("</body>", f'<script type="application/json" id="initial">{data}</script></body>', 1)
+    return HTMLResponse(html)
 
 
 def create_app(settings, backend=None, on_idle=None):
@@ -1575,10 +1596,34 @@ def create_app(settings, backend=None, on_idle=None):
     def health():
         return {"ok": True}
 
+    def identity(request, user):
+        studio.seen[user.name] = time.time()
+        return {"name": user.name, "admin": user.admin, "csrf": auth.csrf(request.cookies[cookie])}
+
+    def live_state(request, user, everyone=False, **options):
+        out = studio.state(user, everyone, **options)
+        out["me"] = identity(request, user)
+        out["limits"] = {"prompt": PROMPT_MAX, "image_mb": IMAGE_MAX_BYTES >> 20, "seconds": SECONDS,
+                         "lengths": LENGTHS, "refs": h3core.REFS_MAX}
+        return out
+
     def page(request, name):
-        if not auth.verify(request.cookies.get(cookie)):
+        user = auth.verify(request.cookies.get(cookie))
+        if not user:
             return RedirectResponse("/login", 303)
-        return web_page(name)
+        if name == "index.html":
+            number = request.query_params.get("page", "")
+            return web_page(name, live_state(request, user, page=int(number) if re.fullmatch(r"[1-9][0-9]{0,7}", number) else 1))
+        if name == "my-config.html":
+            live = live_state(request, user, summary=True)
+            if live["access"]["personal"]:
+                live["editor"] = personal_config(user)
+            return web_page(name, live)
+        live = live_state(request, user)
+        with boards.lock:
+            listing = boards.listing(user)
+            live["first_board"] = boards.full(listing[0]["id"], user) if listing else None
+        return web_page(name, live)
 
     @app.get("/")
     def home(request: Request):
@@ -1600,7 +1645,12 @@ def create_app(settings, backend=None, on_idle=None):
             return RedirectResponse("/login", 303)
         if not user.admin:
             return RedirectResponse("/", 303)
-        return web_page("users.html" if request.url.path.endswith("/users") else "admin.html")
+        if request.url.path.endswith("/users"):
+            return web_page("users.html", {"me": identity(request, user), "directory": list_users(user)})
+        live = live_state(request, user, everyone=True)
+        live["directory"] = list_users(user)
+        live["admin_channels"] = channel_list(user)["channels"]
+        return web_page("admin.html", live)
 
     @app.get("/login")
     def login_page(request: Request):
@@ -1714,13 +1764,12 @@ def create_app(settings, backend=None, on_idle=None):
         return response
 
     @app.get("/api/state")
-    def state(request: Request, everyone: str = "", board: str = "", user=Depends(current)):
-        out = studio.state(user, user.admin and everyone == "1")
-        out["me"] = {"name": user.name, "admin": user.admin, "csrf": auth.csrf(request.cookies[cookie])}
+    def state(request: Request, everyone: str = "", board: str = "", page: int = 0, focus: str = "",
+              watch: str = "", summary: str = "", user=Depends(current)):
+        out = live_state(request, user, user.admin and everyone == "1", page=page, focus=focus,
+                         watch=watch.split(",")[:HISTORY], summary=summary == "1")
         if board:
             out["board"] = boards.live(board, user)
-        out["limits"] = {"prompt": PROMPT_MAX, "image_mb": IMAGE_MAX_BYTES >> 20, "seconds": SECONDS,
-                         "lengths": LENGTHS, "refs": h3core.REFS_MAX}
         return out
 
     async def read_form(request, allowed, refs=0):

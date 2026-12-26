@@ -87,6 +87,12 @@ function sure(node, ask) {
 
 const left = (seconds) => seconds - (performance.now() - stateAt) / 1000;
 const active = (job) => job.status === "queued" || job.status === "running";
+function initialState() {
+  const node = $("initial");
+  if (!node) return null;
+  node.remove();
+  return JSON.parse(node.textContent);
+}
 const media = (job, kind) => `/api/jobs/${job.id}/${kind}`;
 
 // ---------- 和网关通信 ----------
