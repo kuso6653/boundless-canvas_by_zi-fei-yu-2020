@@ -38,13 +38,21 @@
       <p id="notice" role="status"></p>
     </section>
     <section class="personal" aria-labelledby="personal-title" hidden>
+      <a class="fastai-banner" href="https://www.fastaitoken.com/register?aff=R77459FR9JU6&amp;utm=video"
+         target="_blank" rel="noopener noreferrer">
+        <picture>
+          <source media="(max-width: 480px)" srcset="/static/fastai-mobile.webp" width="1044" height="468">
+          <img src="/static/fastai.webp" width="1680" height="504" loading="lazy"
+               alt="前往 FastAI 注册（新标签页）。使用谷歌账号注册，赠送 1 元。MiniMax H3 每秒 0.08 元。">
+        </picture>
+      </a>
       <header><h2 id="personal-title">我的视频接口</h2><span id="saved">仅本人可用</span></header>
       <p>使用兼容的视频网关，费用从你的服务商账户扣除。</p>
       <form id="config-form">
         <fieldset id="fields" disabled>
           <div class="field">
             <label for="url">接口地址</label>
-            <input id="url" name="base_url" type="url" required maxlength="300" placeholder="https://www.fastaitoken.com" autocomplete="off" spellcheck="false">
+            <input id="url" name="base_url" type="url" required maxlength="300" placeholder="粘贴服务商提供的接口地址" autocomplete="off" spellcheck="false">
           </div>
           <div class="field">
             <label for="key">API 密钥</label>

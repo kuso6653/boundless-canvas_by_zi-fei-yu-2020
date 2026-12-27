@@ -30,7 +30,10 @@ h1 { font-size: clamp(30px, 3vw, 38px); letter-spacing: -.04em; }
 .route .status { color: var(--ring); font-size: 13px; font-weight: 600; white-space: nowrap; }
 .route[aria-pressed="true"] .status::before { content: "✓ "; }
 #notice { margin: 12px 26px 0; padding: 16px 0 21px; border-top: 1px solid var(--line); font-size: 13px; color: var(--soft); }
-.personal { padding: 26px 30px 24px; }
+.personal { --pad-y: 26px; --pad-x: 30px; padding: var(--pad-y) var(--pad-x) 24px; }
+.fastai-banner { display: block; margin: calc(-1 * var(--pad-y)) calc(-1 * var(--pad-x)) var(--pad-y); border-radius: var(--r-l) var(--r-l) 0 0; overflow: hidden; }
+.fastai-banner picture, .fastai-banner img { display: block; width: 100%; height: auto; }
+.fastai-banner:hover img, .fastai-banner:focus-visible img { filter: brightness(1.08); }
 .personal h2 { font-size: 22px; }
 #saved { padding: 4px 10px; border-radius: 20px; color: var(--on-sky); background: var(--sky); font-size: 12px; font-weight: 600; }
 fieldset { min-width: 0; margin: 0; padding: 0; border: none; }
@@ -59,7 +62,7 @@ aside strong { color: var(--ink); white-space: nowrap; }
   .config-page { --gutter: 20px; }
   .columns { gap: 16px; }
   .film i { width: 46px; height: 42px; }
-  .personal { padding: 22px 20px; }
+  .personal { --pad-y: 22px; --pad-x: 20px; padding-bottom: 22px; }
   footer { flex-wrap: wrap; }
   footer .main, footer .calm { padding-inline: 14px; }
 }
@@ -86,6 +89,6 @@ aside strong { color: var(--ink); white-space: nowrap; }
 @media (max-width: 475px) {
   footer { display: grid; grid-template-columns: auto 1fr; gap: 8px; }
   #delete-config { grid-row: 2; grid-column: 1 / -1; justify-self: center; margin: auto; }
-  .personal { padding: 20px 16px 16px; }
+  .personal { --pad-y: 20px; --pad-x: 16px; padding-bottom: 16px; }
   .film i { width: 42px; }
 }
