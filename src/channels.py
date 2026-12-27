@@ -1,4 +1,4 @@
-"""后台里配置的图生视频接口。显卡那条路不动，这是按地址和密钥另接的一条。
+"""共享与个人图生视频接口。Grok、Seedance 和 JSON 视频任务的请求格式见 video_protocols。
 
 密钥默认放在 Authorization: Bearer <密钥>，也可以改成 X-API-Key。地址末尾的 /v1、/v1/videos 写不写都行。
 
@@ -55,9 +55,11 @@ from pathlib import Path
 
 import h3core
 from basics import Fail, write_json
+from usage import price
+import video_protocols as video
 
 AUTHS = {"bearer": "Authorization: Bearer", "x-api-key": "X-API-Key"}
-KINDS = ("gateway", "simple")
+KINDS = ("gateway", "simple", *video.NATIVE)
 DONE = {"succeeded", "success", "completed", "done", "ok"}
 FAILED = {"failed", "error", "cancelled", "canceled", "expired"}
 MOVED = (301, 302, 303, 307, 308)
@@ -74,6 +76,10 @@ class ApiFail(RuntimeError):
     def __init__(self, message):
         super().__init__(message)
         self.user_message = message
+
+
+class Rejected(ApiFail):
+    """已明确拒单或终态失败，可由用户确认后再次提交。"""
 
 
 class Unreachable(ApiFail):
@@ -133,7 +139,18 @@ class Http:
     def request(self, method, url, headers, body=None, timeout=60, form=None):
         """返回 (状态码, 解开的 JSON 或原始内容)。form 是 (文件名, 类型, 内容)，按表单上传。"""
         sent, data = dict(headers), None
-        if form:
+        if isinstance(form, list):
+            # 字段名与文件名由协议适配器提供，保留多张参考图的提交顺序。
+            mark = uuid.uuid4().hex
+            chunks = []
+            for field, filename, mime, payload in form:
+                disposition = f'Content-Disposition: form-data; name="{field}"'
+                if filename:
+                    disposition += f'; filename="{filename}"\r\nContent-Type: {mime}'
+                chunks.extend([f'--{mark}\r\n{disposition}\r\n\r\n'.encode(), payload, b"\r\n"])
+            data = b"".join(chunks) + f"--{mark}--\r\n".encode()
+            sent["Content-Type"] = f"multipart/form-data; boundary={mark}"
+        elif form:
             name, kind, content = form
             mark = uuid.uuid4().hex
             data = (f'--{mark}\r\nContent-Disposition: form-data; name="file"; filename="{name}"\r\n'
@@ -190,7 +207,7 @@ def is_fast(url):
 def root(row):
     """真正发请求的地址。FastAIToken 主站不收图片，出片统一走它的视频域名。"""
     url = clean_url(row["base_url"])
-    return FAST_VIDEO if is_fast(url) else url
+    return FAST_VIDEO if kind_of(row) == "gateway" and not row.get("protocol") and is_fast(url) else url
 
 
 def kind_of(row):
@@ -351,11 +368,14 @@ class Channels:
     def _copy(self, row, hide):
         out = {k: row.get(k) for k in ("id", "name", "base_url", "model", "auth", "enabled", "typical_s")}
         out["kind"] = kind_of(row)
+        if out["kind"] in video.NATIVE:
+            out["max_refs"] = 0
         out["auth"] = out["auth"] or "bearer"
         out["enabled"] = bool(out["enabled"])
         out["typical_s"] = out["typical_s"] or 180
         out["tiers"] = offers(row)
         out["prices"] = prices_for(row.get("model"))
+        out.update(currency=row.get("currency","CNY"), price=row.get("price",""), revision=row.get("revision",""))
         for key in ("resolutions", "ratios", "min_s", "max_s", "balance"):
             if row.get(key) not in (None, []):
                 out[key] = row[key]
@@ -412,6 +432,8 @@ class Channels:
                "kind": clean_kind(body.get("kind"), url), "api_key": clean_key(body.get("api_key"), True),
                "model": clean_model(body.get("model")), "auth": clean_auth(body.get("auth")),
                "enabled": bool(body.get("enabled", True)), "typical_s": 180}
+        row["currency"], row["price"] = price(body.get("currency","CNY"), body.get("price",""))
+        row["revision"] = os.urandom(12).hex()
         self._complete(row)
         with self._lock:
             if len(self.rows) >= self.LIMIT:
@@ -422,7 +444,8 @@ class Channels:
 
     @staticmethod
     def _complete(row):
-        if kind_of(row) == "gateway" and not row["model"]:
+        video.configure(row)
+        if kind_of(row) != "simple" and not row["model"]:
             raise Fail(400, "请选一个模型。")
 
     def update(self, channel_id, body):
@@ -431,6 +454,9 @@ class Channels:
                 if old["id"] != channel_id:
                     continue
                 row = dict(old)         # 全部检查过再换上，不留改到一半的
+                if "currency" in body or "price" in body:
+                    row["currency"], row["price"] = price(body.get("currency", old.get("currency","CNY")),
+                                                         body.get("price", old.get("price","")))
                 if "name" in body:
                     row["name"] = clean_name(body.get("name"))
                 if "base_url" in body:
@@ -454,7 +480,11 @@ class Channels:
                     row["typical_s"] = 180      # 换了模型，以前的耗时不算数
                 if any(row.get(k) != old.get(k) for k in ("base_url", "kind", "model", "auth", "api_key")):
                     row.pop("checked", None)    # 改过了，以前测的不算数
-                    row.pop("resolutions", None)
+                    for key in ("resolutions", "ratios", "min_s", "max_s", "max_refs"):
+                        row.pop(key, None)
+                    video.configure(row)
+                if row != old:
+                    row["revision"] = os.urandom(12).hex()
                 self.rows[i] = row
                 self._save()
                 return self._copy(row, True)
@@ -473,7 +503,7 @@ class Channels:
         with self._lock:
             for row in self.rows:
                 if row["id"] == tested["id"] and all(row.get(k) == tested.get(k) for k in ("base_url", "kind", "model", "auth", "api_key")):
-                    row["checked"] = {"ok": bool(result.get("ok")), "detail": result.get("detail") or "", "at": time.time()}
+                    row["checked"] = {"ok": result.get("ok"), "detail": result.get("detail") or "", "at": time.time()}
                     for key in ("resolutions", "ratios", "min_s", "max_s", "balance"):
                         if result.get(key) not in (None, []):
                             row[key] = result[key]
@@ -537,6 +567,22 @@ def _balance(data):
 def probe(row, http):
     """不花钱地看地址、密钥和模型对不对。"""
     try:
+        if kind_of(row) in video.NATIVE:
+            url = video.base(root(row), kind_of(row)) + "/models"
+            code, data = http.request("GET", url, headers_for(row), timeout=15)
+            if code in (404, 405):
+                return {"ok": None, "status": code, "detail": "目录未验证，请核对模型或接入点 ID。"}
+            bad = _refused(code, data)
+            if bad:
+                return bad
+            entries = data.get("data") or data.get("models") or []
+            found = isinstance(entries, list) and any(
+                (item.get("id") if isinstance(item, dict) else item) == row["model"] for item in entries)
+            if code != 200:
+                return {"ok": False, "status": code, "detail": f"读取目录失败（HTTP {code}）。"}
+            if not found:
+                return {"ok": None, "status": code, "detail": "目录未验证，请核对模型或接入点 ID。"}
+            return {"ok": True, "status": code, "detail": "模型目录已匹配，尚未提交视频。"}
         return _probe_gateway(row, http) if kind_of(row) == "gateway" else _probe_simple(row, http)
     except ApiFail as e:
         return {"ok": False, "detail": e.user_message}
@@ -594,7 +640,7 @@ def _probe_simple(row, http):
 
 def _fail(data):
     if _status(data) in FAILED:
-        raise ApiFail(_detail(data) or "接口没有做成这条视频。")
+        raise Rejected(_detail(data) or "接口没有做成这条视频。")
 
 
 def _video(row, data, http):
@@ -711,7 +757,7 @@ def seconds_ok(row, seconds):
     """显卡只做 5 秒和 10 秒。接口按模型能做的范围，还没测过就先放到 1 到 30 秒。"""
     if not isinstance(seconds, int):
         return False
-    if not row or kind_of(row) != "gateway":
+    if not row or kind_of(row) == "simple":
         return seconds in (5, 10)
     lo, hi = span(row)
     return lo <= seconds <= hi
@@ -725,6 +771,10 @@ def span(row):
 
 def look(row, width, height, resolution=""):
     """接口实际会出的比例和分辨率。显卡或还没测过的接口返回空。"""
+    if row and kind_of(row) in video.NATIVE:
+        if kind_of(row) == "videos-json":
+            return resolution or row["resolutions"][0]
+        return resolution or "720p"
     if not row or kind_of(row) != "gateway":
         return ""
     model = {"ratios": row.get("ratios"), "resolutions": row.get("resolutions"), "modes": ["first_last_frame"]}
@@ -735,6 +785,8 @@ def look(row, width, height, resolution=""):
 
 def offers(row):
     """这个接口有几档画质是真有区别的。「均衡」只对自己的显卡有用；对方没有更小的画面时，「快速」和「标准」一样大、一样贵。"""
+    if kind_of(row) in video.NATIVE:
+        return ["standard"]
     if kind_of(row) == "simple":
         return ["standard", "fast"]
     sizes = row.get("resolutions") or []
@@ -744,7 +796,10 @@ def offers(row):
 def _gateway_order(row, spec, http):
     from PIL import Image
 
-    model = next((m for m in models(row["base_url"], http) if m["id"] == row["model"]), {})
+    if row.get("protocol"):
+        model = row.get("capabilities", {})
+    else:
+        model = next((m for m in models(row["base_url"], http) if m["id"] == row["model"]), {})
     plan = gateway_plan(model, spec)
     with Image.open(spec["image"]) as img:      # 成片比例跟着首帧，先裁成和预览一样的
         buf = BytesIO()
@@ -761,17 +816,36 @@ def _gateway_order(row, spec, http):
 
 def _order(row, spec, http):
     """提交，返回对方的答复。只提交一次：断线时说不准对方收到没有，自动重试可能扣两次。"""
-    path, body = (_gateway_order if kind_of(row) == "gateway" else _simple_order)(row, spec, http)
+    kind = kind_of(row)
+    if kind in video.NATIVE:
+        if spec.get("refs"):
+            raise Rejected("当前协议只接受一张首帧，请移除额外参考图。")
+        url, body = video.generate(root(row), row, spec)
+    else:
+        path, body = (_gateway_order if kind == "gateway" else _simple_order)(row, spec, http)
+        url = root(row) + path
     if spec["stop"]():
         raise ApiFail("这条已经取消。")
     headers = {**headers_for(row), "Idempotency-Key": f"h3-{spec['id']}"} if spec.get("id") else headers_for(row)
     try:
-        code, data = http.request("POST", root(row) + path, headers, body, timeout=180)
+        code, data = http.request("POST", url, headers, body, timeout=180)
     except Unreachable as e:
         if e.sent:
             raise ApiFail("提交时连接断了，对方可能已经开始做。请管理员先到对方后台看一眼，再决定要不要重试。") from None
         raise
+    if code == 404:
+        raise Rejected("视频提交路径或模型未匹配，请核对服务商的接口协议与模型 ID。")
+    if code in (400, 401, 402, 403, 422, 429):
+        detail = _detail(data).lower()
+        if (code == 402 and not detail) or "insufficient balance" in detail or "payment required" in detail:
+            raise Rejected("视频上游账户余额不足，请联系服务商确认分组可用余额。")
+        if code == 429 and "too many video generations in progress" in detail:
+            raise Rejected("服务商的视频并发额度已满，请等现有任务完成后再试，或核对账户余额。")
+        if "not served by this plugin" in detail:
+            raise Rejected("上游未给该视频协议配置所选模型，请核对视频协议和服务商路由。")
+        raise Rejected("服务商限流，请稍后重试。" if code == 429 else (_detail(data) or "服务商拒绝提交，请核对参数、权限和余额。"))
     _ok(code, data)
+    data = video.normalize(kind, data)
     _fail(data)
     return data
 
@@ -783,7 +857,7 @@ def run(row, spec, out, on_step, on_phase, http):
     except ApiFail as e:        # 有的平台会把密钥写进报错里
         key = row["api_key"]
         if key and key in e.user_message:
-            raise ApiFail(e.user_message.replace(key, masked(key))) from None
+            raise (Rejected if isinstance(e, Rejected) else ApiFail)(e.user_message.replace(key, masked(key))) from None
         raise
 
 
@@ -809,13 +883,15 @@ def _run(row, spec, out, on_step, on_phase, http):
         if _ready(data):
             return take(data)
         task = str(data.get("task_id") or data.get("id") or "").strip()
-        if not task or "/" in task or len(task) > 200:
+        if not task or task in (".", "..") or "/" in task or len(task) > 200:
             raise ApiFail("接口没有返回任务号。")
         if spec.get("on_task"):
             spec["on_task"](task)
     on_phase("remote")
     deadline, lost_at, missing = start + spec["timeout"], None, 0
-    url, percent = f"{root(row)}/v1/videos/{urllib.parse.quote(task, safe='')}", kind_of(row) == "gateway"
+    kind = kind_of(row)
+    prefix = video.base(root(row), kind) + video.task_path(kind) if kind in video.NATIVE else root(row) + "/v1/videos"
+    url, percent = prefix + "/" + urllib.parse.quote(task, safe=""), kind != "simple"
     while time.monotonic() < deadline:
         rest(ASK_EVERY)
         try:
@@ -832,7 +908,13 @@ def _run(row, spec, out, on_step, on_phase, http):
             continue
         lost_at = None
         _ok(code, data)
+        data = video.normalize(kind, data)
         _fail(data)
+        if kind in video.NATIVE and _status(data) in DONE and not _ready(data):
+            if kind == "videos-json":
+                # 部分中转仅在独立的内容接口返回视频。使用本次查询地址，保留网关路径和原任务号。
+                return take({"video_url": url + "/content"})
+            raise ApiFail("服务商已完成任务，但未提供可下载的视频地址，请核对原任务。")
         if _ready(data):
             return take(data)
         done = _progress(data.get("progress"), percent)

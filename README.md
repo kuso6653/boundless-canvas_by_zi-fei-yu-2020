@@ -2,9 +2,9 @@
 
 # 无界画布 · Boundless Canvas
 
-无界画布是一个可以自己部署的 AI 影像创作平台。上传首帧，选好模型，写下镜头怎么动、想听到什么声音，就能生成第一段视频。把它放上无限画布，从同一帧试拍不同分支，再选出喜欢的镜头，排成故事并导出。
+无界画布是一个可以自己部署的 AI 影像创作平台。可以从一句创意生成剧本和分镜，也可以直接导入图片做视频。用自由画布试拍不同版本，或在分镜工作台逐镜选片，最后连播并导出成片。
 
-支持 MiniMax H3、H3 Time 和兼容的视频接口。可以使用站内显卡、管理员共享的接口，或在管理员允许后接入自己的服务商。
+文字、图片和视频可分别选择管理员共享接口或个人接口。视频支持 MiniMax H3 网关、JSON 视频任务、Grok Imagine 和 Seedance 方舟协议。模型能否生成取决于服务商的实际路由和账号权限。
 
 [![FastAI · MiniMax H3 参考价每秒 0.08 元，点击注册](docs/assets/fastai-banner.png)](https://www.fastaitoken.com/register?aff=R77459FR9JU6&utm=video)
 
@@ -16,15 +16,15 @@ https://github.com/user-attachments/assets/f8628ac0-dbfe-48d3-bb9a-ca83527ce2eb
 
 [在浏览器中单独播放](https://cdn.jsdelivr.net/gh/zi-fei-yu-2020/boundless-canvas@a0bec76a74ab7ee641c5abf659ba9f01ccb7eea6/docs/demo/site-tour.mp4)　[下载原画质 WebM（约 76 MB）](https://raw.githubusercontent.com/zi-fei-yu-2020/boundless-canvas/a0bec76a74ab7ee641c5abf659ba9f01ccb7eea6/docs/demo/site-tour.webm)
 
-全长 13 分 29 秒，无声。录屏保留了更名前的界面，当前界面见下方截图。以下章节链接会在独立播放器中打开。
+全长 13 分 29 秒，无声。录屏保留了旧版界面。下方截图来自当前版本，演示了图片创作、视频生成、画布续拍和分镜导出。以下章节链接会在独立播放器中打开。
 
 [00:51 创作页生成](https://cdn.jsdelivr.net/gh/zi-fei-yu-2020/boundless-canvas@a0bec76a74ab7ee641c5abf659ba9f01ccb7eea6/docs/demo/site-tour.mp4#t=51)　[05:42 用户管理](https://cdn.jsdelivr.net/gh/zi-fei-yu-2020/boundless-canvas@a0bec76a74ab7ee641c5abf659ba9f01ccb7eea6/docs/demo/site-tour.mp4#t=342)　[07:08 个人接口与画布续拍](https://cdn.jsdelivr.net/gh/zi-fei-yu-2020/boundless-canvas@a0bec76a74ab7ee641c5abf659ba9f01ccb7eea6/docs/demo/site-tour.mp4#t=428)
 
-[快速开始](#快速开始)　[登录与注册](#登录与注册)　[创作页](#创作页)　[画布续拍](#画布续拍)　[我的配置](#我的配置)　[管理后台](#管理后台)　[部署指南](deploy/README.md)　[版本发布](https://github.com/zi-fei-yu-2020/boundless-canvas/releases)
+[快速开始](#快速开始)　[登录与注册](#登录与注册)　[创作页](#创作页)　[画布续拍](#画布续拍)　[分镜工作台](#分镜工作台)　[我的配置](#我的配置)　[管理后台](#管理后台)　[部署指南](deploy/README.md)　[版本发布](https://github.com/zi-fei-yu-2020/boundless-canvas/releases)
 
 ## 快速开始
 
-**从 h3-video 升级**请先看[数据卷迁移说明](deploy/README.md#从旧版升级)，保留原来的账号、接口和作品。首次安装可直接克隆仓库。
+**升级到 v1.0.0** 请先看[升级与备份说明](deploy/README.md#从旧版升级)。网站已改为纯接口生成，原先选择显卡的用户需要重新选择视频接口。首次安装可直接克隆仓库。
 
 ```sh
 git clone https://github.com/zi-fei-yu-2020/boundless-canvas.git
@@ -71,7 +71,7 @@ http://127.0.0.1:18117
 
 使用 `config.json` 中的用户名和密码登录。公网部署、HTTPS、数据卷备份和升级步骤见 [部署指南](deploy/README.md)。
 
-两种启动方式默认都用模拟后端，可以先体验上传、生成和导出。要生成真实视频，请配置视频接口，或按部署指南接入 Colab 或已有的 ComfyUI。
+本地和容器部署都通过接口调用生成模型。未配置时可浏览已有作品、导入素材和编辑画布。配置后提交真实任务可能产生费用。
 
 ## 登录与注册
 
@@ -79,7 +79,7 @@ http://127.0.0.1:18117
 
 ![电脑端登录页，密码框右侧有眼睛图标](docs/screenshots/sign-in.png)
 
-**手机注册**　默认开放注册，无需邀请码。注册后会进入「我的配置」。新注册的用户默认没有站内显卡和共享接口权限。
+**手机注册**　默认开放注册，无需邀请码。注册后会进入「我的配置」。新注册的用户默认没有共享接口权限。
 
 <p align="center">
   <img src="docs/screenshots/register-mobile.png" width="300" alt="手机注册页，填写用户名和密码后注册并登录">
@@ -87,17 +87,69 @@ http://127.0.0.1:18117
 
 ## 创作页
 
-上传首帧，写下动作、运镜和声音要求，选择时长、分辨率和出片方式。生成后可以在作品列表里播放、下载或继续编辑。
+### 视频创作
 
-![创作页左侧选择首帧、时长和出片方式，右侧展示作品](docs/screenshots/create.png)
+上传图片或从图片作品中选一张首帧，写下动作、运镜和声音要求，选择时长与视频模型。生成完成后会清空提示词，并打开暂停的预览。打开作品即可下载、修改提示词或再做一个版本。
+
+![视频创作页，左侧以海边电车为首帧，右侧显示六条视频和底部分页](docs/screenshots/create.png)
+
+<details>
+<summary>查看手机端作品列表</summary>
+
+<p align="center">
+  <img src="docs/screenshots/create-mobile.png" width="320" alt="手机创作页，作品每行三条，每页六条，底部翻页">
+</p>
+</details>
+
+### 图片创作
+
+切换到「图片」，输入画面描述，或添加参考图修改已有作品。图片编辑器支持局部重绘、扩图、去背景和本地放大。打开图片后，点「用作视频首帧」即可转到视频创作。
+
+![图片作品中的海岸电车分镜、纸船局部重绘、扩图和去背景结果](docs/screenshots/images.png)
+
+<details>
+<summary>查看图生图和素材库</summary>
+
+为原图添加傍晚的蓝紫色天空和桥上的灯光。新版本保存后仍能查看原图。
+
+![以白天的纸船为参考图，生成夜景版本](docs/screenshots/image-edit.png)
+
+将参考图和文字存为场景设定，后续镜头就能继续使用。修改设定时，已经放进画布的版本会保留。
+
+![素材库中的晨雾石桥场景，包含参考图、设定和加入画布入口](docs/screenshots/library.png)
+
+</details>
 
 ## 画布续拍
 
-1. 新建画布，上传首帧图片，或从作品中添加已生成的视频。
-2. 选中视频，点击「接着拍」，用尾帧衔接下一段。想保留原片并尝试其他效果，可以选「换个版本」。
-3. 把要保留的片段加入下方的故事条，拖动调整顺序。连起来预览后，将故事导出为一个视频文件。
+1. 在电脑上打开画布，用「加图片」导入首帧，或点「加作品」放入已有视频。
+2. 选中视频，点「接着拍」提取尾帧。也可以在预览中暂停，指定从哪一帧开始续拍。
+3. 选中喜欢的视频，点「加进故事」，在下方拖动片段调整顺序。点「连起来看」预览，再点「导出成一条」。
 
-![画布上从列车首帧连接到两段视频，下方故事条按顺序排列两段视频](docs/screenshots/board.png)
+![自由画布中两段纸船视频由中间的尾帧衔接，自由故事条已导出两段视频](docs/screenshots/board.png)
+
+## 分镜工作台
+
+从画布打开「剧本拆镜」，可以从一句创意开始，也可以导入 TXT 或 Markdown 剧本。设定目标时长和镜头数，确认剧本、素材清单和分镜草稿后，再追加到工作台。
+
+![海岸电车的分镜草稿，三个镜头合计十八秒](docs/screenshots/script.png)
+
+选中镜头后，编辑景别、运镜和声音。生成的图片和视频会先进入候选区。选好首帧，再生成并采用视频。每镜都选好后即可连播和导出，分镜时间线与自由故事条分别保存。
+
+![海岸电车分镜工作台，左侧列出三镜，中间预览采用版，右侧编辑镜头，下方可下载成片](docs/screenshots/shots.png)
+
+<details>
+<summary>查看批量生成和尾帧衔接</summary>
+
+「批量生成」可分别优化图片提示词、生成首帧和生成视频。先预览计划，核对模型、镜头数和费用，再确认执行。
+
+下图中第 1、3 镜可以先做，第 2 镜需要接第 1 镜尾帧。收取并采用第 1 镜的视频后，在「批次记录」中点「按采用版继续」。如果某镜明确失败，可只重试失败项。
+
+![纸船三镜批量计划，第 2 镜等待第 1 镜尾帧](docs/screenshots/batch.png)
+
+![纸船分镜时间线，已采用三镜，设定十八秒，实际片长十八点一三秒](docs/screenshots/shots-tail.png)
+
+</details>
 
 ## 我的配置
 
@@ -105,37 +157,50 @@ http://127.0.0.1:18117
 
 | 方式 | 使用条件 | 任务处理 |
 |---|---|---|
-| 站内显卡 | 管理员开启显卡并授权 | 站内排队，一次处理一条 |
 | 共享接口 | 管理员配置并启用接口，给用户授权 | 直接提交，使用管理员的服务商账户 |
 | 个人接口 | 管理员允许用户自配，用户保存自己的接口 | 直接提交，使用自己的服务商账户 |
 
-共享和个人接口都不占用站内显卡队列，也没有站内接口并发上限。服务商可能限流。三种方式都计入每日额度，每 5 秒计 1 条，不满 5 秒向上取整。例如 6 秒和 10 秒都计 2 条。
+两种方式都直接提交，不进站内队列。服务商可能限流。视频额度按每 5 秒计 1 份，不满 5 秒向上取整。管理员也可设置每日秒数、预算，以及个人接口是否计入站内额度。
 
 ### 添加个人接口
 
 使用演示中的服务时，可先[注册 FastAI](https://www.fastaitoken.com/register?aff=R77459FR9JU6&utm=video)，再在「我的配置」中填写站点地址 `https://www.fastaitoken.com` 和自己的 API 密钥。
 
-每个账号可以保存一个个人接口。填写兼容视频网关的公网 HTTPS 地址和密钥，选择 MiniMax H3、MiniMax H3 Time，或从网关读取支持的 MiniMax 图生视频模型。保存时会测试连接，并将个人接口设为默认。网关未提供模型列表时，测试只能验证密钥，模型是否可用以实际生成为准。
+在「我的配置」中选择用途，填写公网 HTTPS 地址和密钥，再选择协议、填写模型 ID。一个账号可保存多个模型，三类用途可以分别切换。中转平台的同名模型可能使用不同接口，读取目录只能确认能获取列表。
 
-![电脑端我的配置，左侧选择出片方式，右侧设置个人接口和模型](docs/screenshots/my-config.png)
+- **文字**支持 Chat Completions、Responses、Anthropic Messages 和 Gemini 原生协议。需要看图时，请确认模型具备视觉能力并勾选。
+- **图片**支持 Images 文生图、单图或多图编辑，以及 Gemini 原生生图。Gemini 使用 `/v1beta/models/{模型ID}:generateContent`，最多可传四张参考图。局部重绘、扩图和去背景需选择支持对应能力的 Images 编辑接口。
+- **视频**按服务商提供的请求格式选择下表中的协议。
 
-**手机端配置**　出片方式和接口表单上下排列。更换网关地址时要重新填写密钥。个人接口有任务运行时，需等任务结束后再修改或删除。
+| 协议 | 地址和模型 | 图片输入 |
+|---|---|---|
+| Grok Imagine · xAI | 服务根地址或带 /v1 的地址，填写视频模型 ID | 单张首帧 |
+| Seedance · 方舟 / ModelArk | 区域地址或带 /api/v3 的地址，填写模型 ID 或接入点 ID | 单张首帧 |
+| 视频任务 · /v1/videos JSON | 服务根地址或带 /v1 的地址，例 `minimax-h3-time` | 单张首帧，随 JSON 提交 |
+| 视频网关 / FastAI 视频网关 | 兼容素材上传和视频生成的网关 | 首帧，部分模型支持参考图 |
+| 简易视频接口 | 与下方简易协议一致的自建服务 | 首帧和参考图 |
+
+JSON 视频任务通过 `POST /v1/videos` 发送 `input_reference` 和 `content` 中的首帧，按 `GET /v1/videos/{任务号}` 查询进度，完成后优先下载返回的视频链接。仅返回完成状态时，从 `/v1/videos/{任务号}/content` 下载。若服务商要求先上传素材再调用 `/v1/videos/generations`，请选择视频网关。Grok 和 Seedance 的原生协议使用各自的任务路径，服务商未列出接入点时可手填 ID。
+
+![电脑端我的配置，左侧分别选择文字、图片和视频模型，右侧添加个人模型](docs/screenshots/my-config.png)
+
+**手机端配置**　默认模型和接口表单上下排列。更换网关地址时要重新填写密钥。个人接口有任务运行时，需等任务结束后再修改或删除。
 
 <p align="center">
-  <img src="docs/screenshots/my-config-mobile.png" width="300" alt="手机端我的配置，出片方式下方是视频接口、密钥和模型表单">
+  <img src="docs/screenshots/my-config-mobile.png" width="300" alt="手机端我的配置，默认模型下方可添加视频接口和模型">
 </p>
 
 ### 管理员关闭自配后
 
-普通用户只能使用已获授权的站内显卡和共享接口。如果原来默认使用个人接口，需要重新选择。已提交的任务继续执行，个人接口配置仍加密保存，重新开放后可继续使用。
+普通用户只能使用已获授权的共享接口。如果原来默认使用个人接口，需要重新选择。已提交的任务继续执行，个人接口配置仍加密保存，重新开放后可继续使用。
 
-![关闭个人接口后，普通用户可在已获授权的显卡和共享接口之间选择](docs/screenshots/config-closed.png)
+![关闭个人接口后，普通用户可在已获授权的共享接口中选择](docs/screenshots/config-closed.png)
 
 ## 管理后台
 
-管理员在「管理」中配置共享接口、查看任务和控制站内显卡。「怎么出片」里的「允许用户自配接口」默认关闭，开启后所有普通用户都可以添加个人接口。该开关不影响管理员自己的个人接口。
+管理员在「管理」中配置共享接口、查看任务和用量。「接口权限」里的「允许用户自配接口」默认关闭，开启后所有普通用户都可以添加个人接口。该开关不影响管理员自己的个人接口。
 
-![管理概览，显示共享接口、显卡开关、个人接口开关和全站任务](docs/screenshots/admin-overview.png)
+![管理概览，显示共享接口、个人接口开关和全站任务](docs/screenshots/admin-overview.png)
 
 ### 用户管理
 
@@ -143,9 +208,9 @@ http://127.0.0.1:18117
 
 ![用户管理页，包含注册开关、添加用户、搜索和权限筛选](docs/screenshots/users.png)
 
-点击「编辑」可以分别授权显卡和共享接口、设置每日额度或停用账号。默认额度取自 `limits.daily`，未配置时为 10，编辑时留空表示不限。授权变更适用于新任务。
+点击「编辑」可以分别授权共享文字、图片和视频、设置每日额度或停用账号。默认额度取自 `limits.daily`，未配置时为 10，编辑时留空表示不限。授权变更适用于新任务。
 
-![编辑用户的密码、每日额度、显卡和共享接口权限](docs/screenshots/user-edit.png)
+![编辑用户的密码、每日额度、共享接口权限](docs/screenshots/user-edit.png)
 
 停用账号会注销已有登录。重置密码会清除该用户的个人接口和默认选择。删除前需等任务结束，删除后保留已有作品和画布，原用户名不能再次注册。
 
@@ -161,16 +226,6 @@ http://127.0.0.1:18117
 ## 生成参数与费用
 
 **视频接口**　时长和分辨率取决于模型。系统根据裁剪后的首帧选择模型支持的接近比例，输出尺寸以生成结果为准。页面金额为预估，实际扣费以服务商为准。断线后系统不会自动重复下单。已有服务商任务号时，重启后会继续查询结果。取消站内任务不保证服务商停止计费。
-
-**站内显卡**　使用真实显卡时，可连接已有的 ComfyUI，或用 Colab 运行 ComfyUI 和 MiniMax H3。横图、竖图和方图会自动选择方向，最多可添加 8 张参考图。
-
-| 档位 | 横图 / 方图 | 说明 |
-|---|---|---|
-| 标准 | 1344 × 768 / 768 × 768 | 20 步 |
-| 均衡 | 与标准相同 | 8 步，有参考图时为 4 步 |
-| 快速 | 864 × 480 / 640 × 640 | 适合预览 |
-
-Colab 实例运行期间会消耗计算单元，新实例还需下载约 60 GB 模型。用完后请在管理页关闭实例并确认已释放。使用前可查阅 [Colab FAQ](https://research.google.com/colaboratory/faq.html) 和 [MiniMax H3 许可证](https://huggingface.co/MiniMaxAI/MiniMax-H3/raw/main/LICENSE)。
 
 ## 视频接口对接
 
@@ -246,7 +301,7 @@ Content-Type: application/json
 
 ## 开发与发布
 
-- [服务端](src/) 的入口为 `gateway.py`，本地预览用 `dev_server.py`。视频接口在 `channels.py` 和 `personal.py`，画布在 `boards.py`。
+- [服务端](src/) 的入口为 `gateway.py`，本地预览用 `dev_server.py`。文字和图片协议在 `providers.py`，视频协议在 `channels.py` 和 `video_protocols.py`。画布、分镜和批次分别在 `boards.py`、`board_shots.py` 和 `shot_batches.py`。
 - [前端页面](src/web/) 的样式和脚本分别位于 `static/css/` 和 `static/js/`。修改文案后可用 [字体脚本](scripts/build_font.py) 更新字形，详见 [字体授权](src/web/static/font/OFL.txt)。
 - [测试](tests/) 在仓库根目录运行 `python -m pytest tests -q`，依赖安装见 [部署指南](deploy/README.md)。[演示录像](docs/demo/) 和 [页面截图](docs/screenshots/) 存在 `docs/`。
 - `work/` 保存本机配置和验证数据，默认预览实例在 `work/local/`，可用 `H3_DEV_HOME` 指定独立实例。该目录不进入 Git 和 Docker 镜像。

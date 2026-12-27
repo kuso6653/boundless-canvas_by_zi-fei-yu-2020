@@ -16,3 +16,6 @@ colab-token.json
 .vscode/
 personal.key
 personal-channels.json
+shared-models.json
+usage.sqlite3
+usage.sqlite3-*

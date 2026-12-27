@@ -3,6 +3,7 @@
 画布只记卡片的位置和来历。图片是素材，视频是网关里的任务；移出画布或删掉画布都不会删作品。
 """
 import json
+from contextlib import contextmanager
 import logging
 import math
 import os
@@ -16,6 +17,9 @@ from datetime import datetime
 from PIL import Image
 
 import h3core
+import board_graph
+import board_shots
+from library import profile_version
 from basics import BEIJING, Fail, file_words, save_backup, write_json
 
 log = logging.getLogger("h3")
@@ -68,16 +72,27 @@ def join_videos(paths, out, on_clip=lambda n: None):
         for n, path in enumerate(paths, 1):
             shown, parts = 0, []
             with av.open(str(path)) as box:
+                stream = box.streams.video[0]
+                interval = 1 / float(stream.average_rate or h3core.FPS)
+                elapsed = 0.0
                 sound = box.streams.audio[0] if box.streams.audio else None
                 to_stereo = av.AudioResampler(format="fltp", layout="stereo", rate=RATE)
                 for frame in box.decode(*[s for s in (box.streams.video[0], sound) if s]):
                     if isinstance(frame, av.VideoFrame):
-                        shown += 1
-                        if (frame.width, frame.height) == size:
-                            picture = av.VideoFrame.from_ndarray(frame.to_ndarray(format="yuv420p"), format="yuv420p")
-                        else:
-                            picture = av.VideoFrame.from_image(contain(frame.to_image(), size))
-                        made.mux(video.encode(picture))
+                        # 服务商可能返回不同帧率。累计时间后取整，避免逐帧取整导致音画漂移。
+                        duration = getattr(frame, "duration", 0)
+                        step = float(duration * frame.time_base) if duration and duration > 0 and frame.time_base else interval
+                        if not 0 < step <= 60:
+                            raise ValueError("视频帧时长异常，无法导出。")
+                        elapsed += step
+                        target = round(elapsed * h3core.FPS)
+                        while shown < target:
+                            if (frame.width, frame.height) == size:
+                                picture = av.VideoFrame.from_ndarray(frame.to_ndarray(format="yuv420p"), format="yuv420p")
+                            else:
+                                picture = av.VideoFrame.from_image(contain(frame.to_image(), size))
+                            made.mux(video.encode(picture))
+                            shown += 1
                     else:
                         parts += [f.to_ndarray() for f in to_stereo.resample(frame)]
                 if sound:
@@ -107,10 +122,12 @@ def contain(image, size):
 class Boards:
     def __init__(self, data, backup, studio):
         self.studio, self.backup = studio, backup
-        self.dirs = {k: data / k for k in ("assets", "boards", "films")}
+        self.dirs = {k: data / k for k in ("assets", "boards", "films", "profiles", "batches")}
         for d in self.dirs.values():
             d.mkdir(parents=True, exist_ok=True)
         self.lock = threading.RLock()
+        self.reserved = {}
+        self.profiles = self._load("profiles")
         self.assets, self.boards, self.films = (self._load(k) for k in ("assets", "boards", "films"))
         for film in self.films.values():
             if film["status"] == "running":
@@ -134,7 +151,7 @@ class Boards:
 
     def owners(self):
         with self.lock:
-            return {r["owner"] for rows in (self.assets, self.boards, self.films) for r in rows.values()}
+            return {r["owner"] for rows in (self.assets, self.boards, self.films, self.profiles) for r in rows.values()}
 
     @staticmethod
     def _own(rows, key, user, what):
@@ -149,24 +166,104 @@ class Boards:
         return self._own(self.assets, asset_id, user, "张图")
 
     def asset_path(self, asset_id, thumb=False):
-        return self.dirs["assets"] / f"{asset_id}{'.t' if thumb else ''}.jpg"
+        suffix = ".t.jpg" if thumb else ".png" if self.assets.get(asset_id, {}).get("png") else ".jpg"
+        return self.dirs["assets"] / (asset_id + suffix)
 
     def check_assets(self, user):
-        if sum(a["owner"] == user.name for a in self.assets.values()) >= MAX_ASSETS:
-            raise Fail(429, f"画布上的图片最多存 {MAX_ASSETS} 张，已经满了。")
+        with self.lock:
+            count = sum(a["owner"] == user.name for a in self.assets.values())
+            if count + self.reserved.get(user.name, 0) >= MAX_ASSETS:
+                raise Fail(429, f"图片素材最多存 {MAX_ASSETS} 张，已达到上限。")
+
+    @contextmanager
+    def reserve_asset(self, user):
+        # 下单前占用一个素材位置，避免并发生成在付款后才发现容量不足。
+        with self.lock:
+            self.check_assets(user)
+            self.reserved[user.name] = self.reserved.get(user.name, 0) + 1
+        try:
+            yield
+        finally:
+            with self.lock:
+                self.reserved[user.name] -= 1
+                if not self.reserved[user.name]:
+                    del self.reserved[user.name]
 
     def add_asset(self, user, image):
-        self.check_assets(user)
-        row = {"id": secrets.token_hex(12), "owner": user.name, "width": image.width, "height": image.height,
-               "created": time.time()}
-        image.save(self.asset_path(row["id"]), "JPEG", quality=95, subsampling=0)
-        small = image.copy()
-        small.thumbnail((THUMB_SIDE, THUMB_SIDE))
-        small.save(self.asset_path(row["id"], True), "JPEG", quality=86)
-        with self.lock:
-            self._save("assets", row)
-            self.assets[row["id"]] = row
+        with self.reserve_asset(user):
+            row = self.store_asset(user, image)
         return {k: row[k] for k in ("id", "width", "height")}
+
+    def store_asset(self, user, image, *, creation=None, png=False):
+        """调用者已预留位置。先落原图和缩略图，最后发布元数据。"""
+        aid = secrets.token_hex(12)
+        row = {"id": aid, "owner": user.name, "width": image.width, "height": image.height,
+               "created": time.time(), "png": png}
+        if creation:
+            row.update(creation)
+        full = self.dirs["assets"] / (aid + (".png" if png else ".jpg"))
+        thumb = self.asset_path(aid, True)
+        pending = [path.with_suffix(".part") for path in (full, thumb)]
+        try:
+            if png:
+                image.save(pending[0], "PNG")
+            else:
+                image.save(pending[0], "JPEG", quality=95, subsampling=0)
+            small = image.copy()
+            small.thumbnail((THUMB_SIDE, THUMB_SIDE))
+            h3core.fit_image(small, small.size).save(pending[1], "JPEG", quality=86)
+            os.replace(pending[0], full)
+            os.replace(pending[1], thumb)
+            with self.lock:
+                self._save("assets", row)
+                self.assets[aid] = row
+        except Exception:
+            for path in (*pending, full, thumb, self.dirs["assets"] / (aid + ".json.tmp")):
+                path.unlink(missing_ok=True)
+            raise
+        return self.asset_view(row)
+
+    @staticmethod
+    def asset_view(row):
+        return {k: row[k] for k in ("id", "width", "height", "created", "png", "prompt", "model",
+                                    "sources", "favorite", "operation") if k in row}
+
+    def pictures(self, user, page, favorites):
+        with self.lock:
+            rows = [r for r in self.assets.values() if r["owner"] == user.name and r.get("operation")
+                    and (not favorites or r.get("favorite"))]
+        rows.sort(key=lambda r: -r["created"])
+        pages = max(1, (len(rows) + 5) // 6)
+        page = min(max(page, 1), pages)
+        return {"items": [self.asset_view(r) for r in rows[(page - 1) * 6:page * 6]],
+                "page": page, "pages": pages, "total": len(rows)}
+
+    def favorite(self, user, aid, value):
+        with self.lock:
+            old = self.asset(aid, user)
+            if not old.get("operation") or not isinstance(value, bool):
+                raise Fail(400, "请选择图片作品。")
+            row = {**old, "favorite": value, "meta_rev": old.get("meta_rev", 0) + 1}
+            self._save("assets", row)
+            self.assets[aid] = row
+            return self.asset_view(row)
+
+    def place_picture(self, user, aid, target, name):
+        with self.lock:
+            self.asset(aid, user)
+            if not isinstance(target, str):
+                raise Fail(400, "请选择画布。")
+            card = {"id": secrets.token_hex(6), "type": "image", "asset": aid, "x": 0, "y": 0, "from": None}
+            if not target:
+                return self.create(user, name, initial=card)
+            board = self.board(target, user)
+            if any(c.get("asset") == aid for c in board["cards"]):
+                return target
+            if board["cards"]:
+                last = max(board["cards"], key=lambda c: c["x"])
+                card.update(x=last["x"] + 420, y=last["y"])
+            self.save(target, user, {**board, "cards": board["cards"] + [card]})
+            return target
 
     def asset_from_job(self, user, job, at):
         """at 为 "source" 取原图，为数字取那一秒的画面，为空取最后一帧。"""
@@ -198,13 +295,13 @@ class Boards:
             raise Fail(400, "画布名字要 1 到 40 个字。")
         return name
 
-    def create(self, user, name):
+    def create(self, user, name, initial=None):
         with self.lock:
             if len(self.listing(user)) >= MAX_BOARDS:
                 raise Fail(429, f"最多 {MAX_BOARDS} 张画布，先删掉不用的。")
             now = time.time()
             row = {"id": secrets.token_hex(12), "owner": user.name, "name": self._name(name), "rev": 1,
-                   "created": now, "updated": now, "cards": [], "story": [], "film": None}
+                   "created": now, "updated": now, "cards": initial if isinstance(initial, list) else [initial] if initial else [], "story": [], "film": None}
             self._save("boards", row)
             self.boards[row["id"]] = row
         return row["id"]
@@ -216,7 +313,13 @@ class Boards:
         with self.lock:
             b = self.board(board_id, user)
             used = {c["asset"] for c in b["cards"] if c["type"] == "image"}
-            return {**{k: b[k] for k in ("id", "name", "cards", "story")}, **self.live(board_id, user),
+            profiles = {}
+            for c in b["cards"]:
+                if "profile" in c:
+                    version = profile_version(self.profiles, user.name, c["profile"], c["profile_rev"])
+                    profiles[c["id"]] = {k: version[k] for k in ("name", "description", "refs")}
+            return {"schema": 2, "shots": b.get("shots", []), "settings": b.get("settings", {}), "links": b.get("links", []),
+                    "cast": b.get("cast", []), "profiles": profiles, **{k: b[k] for k in ("id", "name", "cards", "story")}, **self.live(board_id, user),
                     "assets": {i: [self.assets[i]["width"], self.assets[i]["height"]] for i in used if i in self.assets}}
 
     def live(self, board_id, user):
@@ -224,19 +327,40 @@ class Boards:
         with self.lock:
             b = self.board(board_id, user)
             jobs = {c["job"] for c in b["cards"] if c["type"] == "video"}
-            film = self.films.get(b["film"])
-            rev = b["rev"]
-        shown = film and {k: film[k] for k in ("id", "status", "error", "jobs", "done", "name")}
-        return {"rev": rev, "jobs": self.studio.views(jobs, user), "film": shown}
+            def summary(key):
+                film = self.films.get(b.get(key))
+                return film and {k: film[k] for k in ("id", "status", "error", "jobs", "done", "name")}
+            rev, film, shot_film = b["rev"], summary("film"), summary("shotFilm")
+        return {"rev": rev, "jobs": self.studio.views(jobs, user), "film": film, "shotFilm": shot_film}
 
-    def save(self, board_id, user, body):
+    def plan(self, board_id, user, body):
+        with self.lock:
+            b = self.board(board_id, user)
+            if b["rev"] != body.get("rev"):
+                raise Fail(409, "画布已变化，请重新确认输入。")
+            if "shot" in body:
+                return board_shots.plan(b, self.profiles, body["shot"], body.get("operation"))
+            return board_graph.plan(b, self.profiles, body.get("node"), body.get("operation"), body.get("draft", ""))
+
+    def save(self, board_id, user, body, *, receipts=None):
         cards, story = self._check(user, body)
         name = self._name(body.get("name"))
         with self.lock:
             b = self.board(board_id, user)
             if body.get("rev") != b["rev"]:
-                raise Fail(409, "这张画布在别的窗口改过，已换成最新的。")
-            new = {**b, "name": name, "cards": cards, "story": story, "rev": b["rev"] + 1, "updated": time.time()}
+                raise Fail(409, "这张画布在别的窗口改过，当前修改尚未保存。")
+            if b.get("shots") and "shots" not in body:
+                raise Fail(409, "画布已包含分镜，请刷新页面后再保存。")
+            if b.get("schema") == 2 and (body.get("schema") != 2 or not all(k in body for k in ("settings", "links", "cast"))):
+                raise Fail(409, "画布格式已升级，请刷新后再保存。")
+            advanced = body.get("schema") == 2 or "shots" in body or any(k in body for k in ("links", "cast", "settings")) or any(
+                c["type"] not in ("image", "video") or "config" in c or "group" in c for c in cards)
+            extra = board_graph.validate(cards, body) if advanced else {}
+            if "shots" in body:
+                extra["shots"] = board_shots.validate(body["shots"], cards, MAX_STORY)
+            new = {**b, **extra, "name": name, "cards": cards, "story": story, "rev": b["rev"] + 1, "updated": time.time()}
+            if receipts:
+                new["receipts"] = {**b.get("receipts", {}), **receipts}
             self._save("boards", new)
             self.boards[board_id] = new
             return new["rev"]
@@ -260,8 +384,32 @@ class Boards:
                 raise bad
             row = {"id": c["id"], "type": c.get("type"), "x": round(place[0], 1), "y": round(place[1], 1),
                    "from": c.get("from")}
-            if row["type"] == "image":
+            if not isinstance(row["type"], str) or not (row["from"] is None or isinstance(row["from"], str)):
+                raise bad
+            if "group" in c:
+                if not isinstance(c["group"], str) or not CARD_ID.fullmatch(c["group"]):
+                    raise bad
+                row["group"] = c["group"]
+            if c.get("config") is not None:
+                row["config"] = board_graph.config(c["config"])
+            if row["type"] in ("text", "generate"):
+                if not isinstance(c.get("text"), str) or len(c["text"]) > 5000:
+                    raise bad
+                row["text"] = c["text"]
+            elif row["type"] in board_graph.PROFILES:
+                version = profile_version(self.profiles, user.name, c.get("profile"), c.get("profile_rev"))
+                if self.profiles[c["profile"]]["kind"] != row["type"]:
+                    raise bad
+                for ident in version["refs"]:
+                    self.asset(ident, user)
+                row.update(profile=c["profile"], profile_rev=c["profile_rev"])
+            elif row["type"] == "image":
                 row["asset"] = self.asset(str(c.get("asset")), user)["id"]
+                if "profile" in c:
+                    version = profile_version(self.profiles, user.name, c["profile"], c.get("profile_rev"))
+                    if row["asset"] not in version["refs"]:
+                        raise Fail(400, "参考图不属于这个版本。")
+                    row.update(profile=c["profile"], profile_rev=c["profile_rev"])
             elif row["type"] == "video":
                 job = self.studio.jobs.get(str(c.get("job")))
                 if not job or job.owner != user.name:
@@ -288,6 +436,8 @@ class Boards:
                     continue
                 cards = [{**c, "from": None if c["from"] in gone else c["from"]} for c in b["cards"] if c["id"] not in gone]
                 new = {**b, "cards": cards, "story": [i for i in b["story"] if i not in gone], "rev": b["rev"] + 1}
+                if b.get("shots"):
+                    new["shots"] = board_shots.remove_cards(b["shots"], gone)
                 self._save("boards", new)
                 self.boards[b["id"]] = new
 
@@ -309,7 +459,7 @@ class Boards:
     def film_path(self, film_id):
         return self.dirs["films"] / f"{film_id}.mp4"
 
-    def export(self, board_id, user):
+    def export(self, board_id, user, timeline="story", rev=None, reviewed=False):
         try:
             import av  # noqa: F401
         except ImportError:
@@ -319,7 +469,12 @@ class Boards:
             if any(f["owner"] == user.name and f["status"] == "running" for f in self.films.values()):
                 raise Fail(409, "上一条还在导出，等它做完。")
             by_id = {c["id"]: c for c in b["cards"]}
-            jobs = [by_id[i]["job"] for i in b["story"]]
+            if timeline not in ("story", "shots"):
+                raise Fail(400, "请选择故事条或分镜时间线。")
+            if (timeline == "shots" or rev is not None) and rev != b["rev"]:
+                raise Fail(409, "画布已变化，请核对时间线后再导出。")
+            order = board_shots.timeline(b, reviewed) if timeline == "shots" else b["story"]
+            jobs = [by_id[i]["job"] for i in order]
             if not jobs:
                 raise Fail(400, "故事里还没有片段。")
             for i in jobs:
@@ -330,9 +485,13 @@ class Boards:
             row = {"id": secrets.token_hex(12), "owner": user.name, "board": board_id, "jobs": jobs, "done": 0,
                    "name": f"{stamp:%m%d-%H%M} {file_words(b['name'], 40) or '故事'}.mp4", "status": "running",
                    "error": None, "created": time.time()}
+            row["timeline"] = timeline
+            if timeline == "shots":
+                row["name"] = "分镜 " + row["name"]
             self._save("films", row)
             self.films[row["id"]] = row
-            self.boards[board_id] = {**b, "film": row["id"]}
+            key = "shotFilm" if timeline == "shots" else "film"
+            self.boards[board_id] = {**b, key: row["id"]}
             self._save("boards", self.boards[board_id])
         self._todo.put(row)
         return row["id"]

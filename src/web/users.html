@@ -34,7 +34,7 @@
     <header class="tools">
       <h2>全部用户 <span id="count"></span></h2>
       <label class="find"><svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><circle cx="10" cy="10" r="7"/><path d="m15 15 6 6"/></svg><input type="search" id="search" placeholder="搜索用户名" aria-label="搜索用户名"></label>
-      <select id="filter" aria-label="筛选用户"><option value="all">全部状态</option><option value="enabled">已启用</option><option value="disabled">已停用</option><option value="unassigned">未授权站内资源</option><option value="gpu">已授权显卡</option><option value="shared">已授权共享接口</option></select>
+      <select id="filter" aria-label="筛选用户"><option value="all">全部状态</option><option value="enabled">已启用</option><option value="disabled">已停用</option><option value="unassigned">未授权站内资源</option><option value="shared_text">已授权共享文字</option><option value="shared_image">已授权共享图片</option><option value="shared">已授权共享视频</option></select>
     </header>
     <div class="line legend" aria-hidden="true"><span>用户</span><span>账号状态</span><span>站内授权</span><span>今日额度</span><span>最近活跃</span><span>操作</span></div>
     <div id="list"></div>
@@ -49,10 +49,22 @@
       <label id="name-row">用户名<input id="username" required maxlength="12" placeholder="最多 12 个字" autocomplete="off"></label>
       <label><span id="password-label">密码</span><input id="password" type="password" minlength="8" maxlength="128" autocomplete="new-password"></label>
       <p id="reset-note">重置密码会退出所有设备，并清除个人接口和默认选择。</p>
-      <label class="quota">每日额度<input type="number" id="daily" min="1" max="100" placeholder="不限"><small>留空不限</small></label>
+      <label class="quota">视频每日份数<input type="number" id="daily" min="1" max="100" placeholder="不限"><small>留空不限</small></label>
+      <details id="caps"><summary>分类额度与每日预算</summary>
+        <div class="caps-grid">
+          <label>文字 · 次<input type="number" id="text_daily"></label>
+          <label>图片 · 张<input type="number" id="image_daily"></label>
+          <label>视频 · 秒<input type="number" id="video_daily"></label>
+          <label>人民币 · 元<input type="number" id="budget_cny"></label>
+          <label>美元<input type="number" id="budget_usd"></label>
+        </div>
+        <small>按北京时间每日重置。留空不限，0 表示无额度。设置预算后，同币种未填单价的接口暂停调用。视频同时受份数和秒数限制。</small>
+        <label class="quota">个人接口计入站内额度<input type="checkbox" id="count_personal" role="switch"></label>
+      </details>
       <div class="rights">
-        <label>站内显卡<small>按队列生成</small><input type="checkbox" role="switch" id="gpu"></label>
-        <label>共享接口<small>由站点付费</small><input type="checkbox" role="switch" id="shared"></label>
+        <label>共享文字<small>提示词与拆镜</small><input type="checkbox" role="switch" id="shared_text"></label>
+        <label>共享图片<small>生成与编辑</small><input type="checkbox" role="switch" id="shared_image"></label>
+        <label>共享视频<small>由站点付费</small><input type="checkbox" role="switch" id="shared"></label>
         <label id="enabled-row">启用账号<small>停用后无法登录</small><input type="checkbox" role="switch" id="enabled"></label>
       </div>
     </fieldset>

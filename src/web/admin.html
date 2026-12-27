@@ -4,7 +4,7 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <meta name="color-scheme" content="light dark">
-<meta name="description" content="管理显卡、用户和外部视频接口。">
+<meta name="description" content="管理用户和外部视频接口。">
 <title>管理 - 无界画布</title>
 <link rel="icon" href="/static/icon.svg" type="image/svg+xml">
 <link rel="stylesheet" href="/static/font/font.css">
@@ -17,7 +17,6 @@
 <header class="bar">
   <a class="brand" href="/"><img src="/static/icon.svg" alt="">无界画布</a>
   <nav class="tabs" aria-label="页面"><a href="/">创作</a><a href="/board">画布</a><a href="/my-config">我的配置</a><a href="/admin" aria-current="page">管理</a></nav>
-  <div class="gpu" id="gpu" role="group" aria-label="显卡" hidden></div>
   <a class="quiet people-link" href="/admin/users">用户管理</a>
   <span id="me"></span>
   <button type="button" class="quiet" id="logout">退出</button>
@@ -40,9 +39,9 @@
 
   <aside class="side">
     <section class="card" aria-labelledby="mode-title">
-      <header><h2 id="mode-title">怎么出片</h2></header>
-      <label class="switch wide"><span>使用显卡</span><input type="checkbox" role="switch" id="use-gpu" disabled></label>
-      <p class="fact" id="mode-note"></p>
+      <header><h2>共享模型与用量</h2><a class="calm small" href="/admin/models">进入管理</a></header>
+      <p class="fact">配置文字和图片模型，按用户、模型与付款来源核对费用。</p>
+      <header><h2 id="mode-title">接口权限</h2></header>
       <label class="switch wide personal-switch"><span>允许用户自配接口</span><input type="checkbox" role="switch" id="allow-personal" aria-describedby="personal-note" disabled></label>
       <p class="fact" id="personal-note"></p>
     </section>
@@ -66,12 +65,14 @@
   <form id="channel-form" method="dialog" novalidate>
     <header><h2 id="sheet-title">添加接口</h2><button type="button" class="quiet" id="sheet-close" aria-label="关闭" title="关闭（Esc）"><svg class="icon" aria-hidden="true"><use href="/static/icons.svg#x"></use></svg></button></header>
     <div class="fields">
-      <label class="full">地址<input type="url" name="base_url" required maxlength="300" placeholder="https://www.fastaitoken.com" inputmode="url" autocomplete="off" spellcheck="false"><small id="url-note"></small></label>
+      <label class="full">地址<input type="url" name="base_url" required maxlength="300" placeholder="粘贴服务商提供的接口地址" inputmode="url" autocomplete="off" spellcheck="false"><small id="url-note"></small></label>
       <label class="full">密钥<input type="password" name="api_key" maxlength="500" autocomplete="new-password" spellcheck="false"><small id="key-note"></small></label>
-      <label class="full">接口类型<select name="kind"><option value="gateway">视频网关（FastAIToken 这类）</option><option value="simple">自己写的服务（按本项目的约定）</option></select></label>
+      <label class="full">接口类型<select name="kind"><option value="gateway">视频网关（FastAIToken 这类）</option><option value="videos-json">视频任务 · /v1/videos JSON</option><option value="grok">Grok Imagine · xAI</option><option value="seedance">Seedance · 方舟 / ModelArk</option><option value="simple">自己写的服务（按本项目的约定）</option></select></label>
       <label class="full" id="model-pick">模型<select name="model_pick"></select></label>
       <label class="full" id="model-type">模型名<input type="text" name="model" maxlength="80" autocomplete="off" spellcheck="false"></label>
       <small class="full" id="model-note"></small>
+      <label>每秒预估单价<input name="price" inputmode="decimal" placeholder="留空为未知"></label>
+      <label>币种<select name="currency"><option>CNY</option><option>USD</option></select></label>
       <label>显示名称<input type="text" name="name" required maxlength="40" placeholder="创作页上看到的名字" autocomplete="off"></label>
       <label>密钥放在<select name="auth"><option value="bearer">Authorization: Bearer</option><option value="x-api-key">X-API-Key</option></select></label>
     </div>

@@ -92,9 +92,13 @@ jobs:
             fi
             previous=$(git describe --tags --match 'v[0-9]*.[0-9]*.[0-9]*' --abbrev=0 "$tag^" 2>/dev/null || true)
             {
-              echo '## 本次更新'
-              echo
-              git log --no-merges --format='- %s (%h)' "${previous:+$previous..}$tag"
+              if [[ -s "docs/releases/$tag.md" ]]; then
+                cat "docs/releases/$tag.md"
+              else
+                echo '## 本次更新'
+                echo
+                git log --no-merges --format='- %s (%h)' "${previous:+$previous..}$tag"
+              fi
               echo
               if [[ "$tag" == v0.1.0 ]]; then
                 echo "旧版升级请先阅读[数据卷迁移说明]($GITHUB_SERVER_URL/$GITHUB_REPOSITORY/blob/$tag/deploy/README.md#从旧版升级)，将原有数据复制到新卷后再启动。"

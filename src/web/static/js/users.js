@@ -13,11 +13,11 @@ function feedback(text, bad = false) {
 function displayGate(open) {
   $("registration").checked = open;
   $("gate-label").textContent = open ? "已开放" : "已关闭";
-  $("policy").textContent = open ? "新用户可自行注册，显卡和共享接口需要单独授权。" : "仅管理员可以添加用户。已有账号可正常登录。";
+  $("policy").textContent = open ? "新用户可自行注册，共享接口需要单独授权。" : "仅管理员可以添加用户。已有账号可正常登录。";
 }
 
 function accountRow(user) {
-  const { name, admin, disabled, gpu, shared, daily, today, seen } = user;
+  const { name, admin, disabled, shared, daily, today, seen } = user;
   const initial = Array.from(name)[0];
   const hue = admin ? "boss" : "tone" + (Array.from(name).reduce((sum, c) => sum + c.codePointAt(0), 0) % 4);
   const avatar = el("span", { className: "avatar " + hue, ariaHidden: "true" }, initial.toUpperCase());
@@ -25,9 +25,10 @@ function accountRow(user) {
     el("strong", { textContent: name }), el("small", { textContent: admin ? "管理员" : "普通用户" })));
   const status = el("span", { className: "status" }, disabled ? "已停用" : "已启用");
   const rights = el("div", { className: "grants", ariaLabel: "站内授权" });
-  if (gpu) rights.append(el("span", {}, "显卡"));
-  if (shared) rights.append(el("span", {}, "共享接口"));
-  if (!gpu && !shared) rights.append(el("small", {}, "未授权站内资源"));
+  for (const [key, title] of [["shared_text","文字"], ["shared_image","图片"], ["shared","视频"]]) {
+    if (user[key]) rights.append(el("span", {}, title));
+  }
+  if (!shared && !user.shared_text && !user.shared_image) rights.append(el("small", {}, "未授权站内资源"));
   const quota = el("div", { className: "usage" }, el("span", { className: "mobile" }, "今日额度 "),
     String(today), el("small", {}, " / " + (daily ?? "不限")));
   if (daily) quota.append(el("progress", { max: daily, value: today, ariaLabel: "今日已用额度" }));
@@ -49,7 +50,7 @@ function drawUsers() {
   const query = $("search").value.normalize("NFKC").trim().toLowerCase();
   const key = $("filter").value;
   const list = roster.filter((u) => u.name.normalize("NFKC").toLowerCase().includes(query) &&
-    (key === "all" || (key === "enabled" && !u.disabled) || (key === "unassigned" && !u.shared && !u.gpu) || u[key] === true));
+    (key === "all" || (key === "enabled" && !u.disabled) || (key === "unassigned" && !u.shared && !u.shared_text && !u.shared_image ) || u[key] === true));
   $("count").textContent = list.length === roster.length ? roster.length : list.length + " / " + roster.length;
   $("empty").hidden = !!list.length;
   $("list").replaceChildren(...list.map(accountRow));
@@ -74,6 +75,7 @@ async function refresh(initial) {
   $("add").disabled = $("registration").disabled = false;
 }
 
+const caps = ["text_daily","image_daily","video_daily","budget_cny","budget_usd"];
 function showEditor(user, remove = false) {
   selected = user;
   deleting = remove;
@@ -88,8 +90,10 @@ function showEditor(user, remove = false) {
   $("password").required = !user;
   $("reset-note").hidden = $("enabled-row").hidden = !user;
   $("daily").value = (user ? user.daily : defaultDaily) ?? "";
-  $("gpu").checked = !!user?.gpu;
-  $("shared").checked = !!user?.shared;
+  for (const key of ["shared","shared_text","shared_image"]) $(key).checked = !!user?.[key];
+  $("count_personal").checked = user?.count_personal ?? true;
+  $("caps").open = false;
+  for (const key of caps) Object.assign($(key), { value: user?.[key] ?? "", min: 0, max: 100000000, placeholder:"不限" });
   $("enabled").checked = !user?.disabled;
   $("save").textContent = remove ? "确认删除" : user ? "保存修改" : "添加用户";
   editor.showModal();
@@ -104,8 +108,10 @@ $("account").onsubmit = async (event) => {
   if (!deleting) {
     if (!selected) data.name = $("username").value.trim();
     if ($("password").value) data.password = $("password").value;
-    const values = { daily: $("daily").value === "" ? null : +$("daily").value, gpu: $("gpu").checked,
+    const values = { daily: $("daily").value === "" ? null : +$("daily").value,
       shared: $("shared").checked, disabled: !$("enabled").checked };
+    for (const key of ["shared_text","shared_image","count_personal"]) values[key] = $(key).checked;
+    for (const key of caps) values[key] = $(key).value === "" ? null : Number($(key).value);
     for (const [key, value] of Object.entries(values)) {
       if (selected?.[key] !== value) data[key] = value;
     }

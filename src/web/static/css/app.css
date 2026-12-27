@@ -325,8 +325,13 @@ html:has(.view[open]) { overflow: hidden; scrollbar-gutter: auto; }
   .wait { gap: 0 12px; padding-right: 12px; }
   .wait .pic { width: 72px; }
   .wait p { white-space: normal; display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; }
-  .wall { grid-template-columns: minmax(0, 1fr); }
-  .frame { aspect-ratio: var(--ratio); }
+  .wall { gap: 14px 8px; }
+  .wall .frame { border-radius: 10px; }
+  /* 窄屏保留整张缩略图作为预览入口，下载、重试和删除在预览里操作。 */
+  .wall .over { display: none; }
+  .wall .tag { max-width: 100%; font-size: 11px; padding: 2px 5px; }
+  .wall .cap { font-size: 12px; margin-top: 5px; }
+  .wall .cap p + p { font-size: 11px; }
   .pager { gap: 6px; }
   .examples { flex-direction: column; gap: 24px; }
   .parts { grid-template-columns: minmax(0, 1fr); }
@@ -342,3 +347,6 @@ html:has(.view[open]) { overflow: hidden; scrollbar-gutter: auto; }
   .lit.idle .beam::before { display: none; }
   .examples button:hover img { transform: none; }
 }
+
+.assist-tools { display: flex; gap: 8px; flex-wrap: wrap; }
+.assist-tools :is(button, a) { color: var(--ring); background: color-mix(in srgb,var(--sky) 34%,var(--panel)); font-size: var(--t-s); font-weight: 600; padding: 8px 14px; border-radius: 12px; text-decoration: none; }

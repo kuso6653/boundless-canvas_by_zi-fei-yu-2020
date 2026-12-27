@@ -11,6 +11,12 @@
 <link rel="stylesheet" href="/static/css/base.css">
 <link rel="stylesheet" href="/static/css/app.css">
 <script src="/static/js/common.js" defer></script>
+<link rel="stylesheet" href="/static/css/creative-tools.css">
+<script src="/static/js/creative-tools.js" defer></script>
+<link rel="stylesheet" href="/static/css/pictures.css">
+<link rel="stylesheet" href="/static/css/editor.css">
+<script src="/static/js/editor.js" defer></script>
+<script src="/static/js/pictures.js" defer></script>
 <script src="/static/js/app.js" defer></script>
 </head>
 <body class="studio">
@@ -22,10 +28,14 @@
   <button type="button" class="quiet" id="logout">退出</button>
 </header>
 
-<main class="desk">
+<main class="desk" id="video-desk">
   <p class="notice" id="offline" role="status" hidden></p>
 
   <form id="composer" class="make" novalidate aria-label="生成视频">
+    <div class="create-switch" role="group" aria-label="创作类型">
+      <button type="button" aria-pressed="true">视频</button>
+      <button type="button" id="to-pictures" aria-pressed="false">图片</button>
+    </div>
     <div class="setting"><h2>视频时长</h2><div id="lengths"></div></div>
     <div class="photo" id="photo">
       <button type="button" class="slot" id="slot">
@@ -48,6 +58,12 @@
       <label class="sr" for="prompt">想让它怎么动</label>
       <textarea id="prompt" rows="4" placeholder="想让它怎么动？写清动作、镜头和声音，例如：慢慢转头看向镜头，镜头轻轻推近，能听到雨声。"></textarea>
       <div class="ideas" id="ideas" role="group" aria-label="一键填入一句要求"></div>
+    </div>
+
+    <div class="assist-tools" id="assist">
+      <button id="polish" type="button" hidden>提示词助手</button>
+      <button id="illustrate" type="button" hidden>文生图</button>
+      <button id="open-library" type="button">素材库</button>
     </div>
 
     <div class="quality by" id="engine-box" hidden>
@@ -109,9 +125,169 @@
       <div class="parts" id="parts"></div>
     </section>
 
-    <footer>视频由 AI 生成。显卡出片用 MiniMax H3，接口出片用所选模型。每条 5 到 10 秒，走接口时按模型能做的时长。</footer>
+    <footer>视频由 AI 生成。使用所选视频接口，时长和分辨率取决于模型。</footer>
   </div>
 </main>
+
+<main class="desk" id="picture-desk" hidden>
+  <form id="picture-form" class="make" aria-label="图片创作">
+    <div class="create-switch" role="group" aria-label="创作类型">
+      <button type="button" id="to-video" aria-pressed="false">视频</button>
+      <button type="button" aria-pressed="true">图片</button>
+    </div>
+    <div class="picture-heading"><h2 id="picture-mode">文生图</h2><a href="/my-config">配置模型</a></div>
+    <label for="picture-model">图片模型</label>
+    <select id="picture-model" required></select>
+    <p class="fact" id="picture-cap"></p>
+    <label for="picture-prompt">画面描述</label>
+    <textarea id="picture-prompt" required rows="5" maxlength="5000" placeholder="写下主体、环境和光线，或描述你想在原图上做的修改。"></textarea>
+    <div class="assist-tools">
+      <button id="image-polish" type="button" hidden>提示词助手</button>
+      <button id="picture-library" type="button">素材库</button>
+    </div>
+    <div class="picture-heading"><strong>参考图</strong><span class="fact" id="source-count"></span></div>
+    <div id="sources"></div>
+    <input id="source-files" type="file" accept="image/jpeg,image/png,image/webp" multiple hidden>
+    <button type="button" id="add-source"><svg class="icon" aria-hidden="true"><use href="/static/icons.svg#image"/></svg>上传参考图</button>
+    <p class="fact">也可从图片作品中选择。第一张是原图，其余按顺序作为参考。</p>
+    <div class="picture-submit">
+      <p role="status" id="picture-status"></p>
+      <button class="main" id="picture-run" type="submit" disabled>生成一张图片</button>
+      <p class="fact">提示词和所选图片会发送到当前个人接口，费用由服务商收取。</p>
+    </div>
+  </form>
+  <section class="shelf" aria-label="图片作品">
+    <header class="picture-heading">
+      <h2>图片作品 <small id="picture-total"></small></h2>
+      <div class="image-filters">
+        <button type="button" id="picture-all" aria-pressed="true">全部</button>
+        <button type="button" id="picture-favorites" aria-pressed="false">收藏</button>
+      </div>
+    </header>
+    <div class="picture-import">
+      <button type="button" id="import-picture" class="calm">导入图片</button>
+      <input type="file" id="import-file" accept="image/jpeg,image/png,image/webp" hidden>
+      <span class="fact">导入后打开图片，即可在本地放大或手动去背景。</span>
+    </div>
+    <div id="picture-grid"></div>
+    <p id="picture-empty" hidden></p>
+    <nav class="pager" id="picture-pager" aria-label="图片翻页" hidden>
+      <button type="button" id="picture-prev">上一页</button>
+      <span id="picture-page"></span>
+      <button type="button" id="picture-next">下一页</button>
+    </nav>
+  </section>
+</main>
+<dialog id="picture-view" aria-labelledby="picture-caption">
+  <div class="picture-stage">
+    <img alt="图片作品预览" id="picture-large">
+    <button type="button" id="picture-close" aria-label="关闭预览">×</button>
+    <button type="button" id="picture-back" aria-label="上一张">‹</button>
+    <button type="button" id="picture-forward" aria-label="下一张">›</button>
+  </div>
+  <div class="picture-details">
+    <div class="picture-heading"><h2 id="picture-caption">图片作品</h2><button type="button" id="picture-star">收藏</button></div>
+    <p class="fact" id="picture-spec"></p>
+    <p id="picture-description"></p>
+    <div id="picture-parents"></div>
+    <div class="picture-actions">
+      <button type="button" id="picture-reverse" class="calm" hidden>反推提示词</button>
+      <button type="button" id="picture-collect" class="calm">存为角色或场景</button>
+      <button type="button" id="picture-editor" class="calm">打开图片编辑器</button>
+      <button type="button" id="picture-frame" class="main">用作视频首帧</button>
+      <button type="button" id="picture-edit" class="calm">以此图修改</button>
+      <button type="button" id="picture-reference" class="calm">追加参考图</button>
+      <a id="picture-save" class="calm" download>下载原图</a>
+    </div>
+    <div class="place-picture">
+      <label for="picture-board">加入画布</label>
+      <select id="picture-board"></select>
+      <input id="picture-board-name" maxlength="40" placeholder="新画布名称" aria-label="新画布名称">
+      <button type="button" id="picture-place" class="calm">加入画布</button>
+      <a id="picture-open-board" hidden>打开画布 →</a>
+    </div>
+    <p id="picture-info" role="status"></p>
+  </div>
+</dialog>
+
+<dialog id="editor" aria-labelledby="editor-title">
+  <header class="ed-head">
+    <h2 id="editor-title">图片编辑</h2>
+    <span id="ed-size"></span>
+    <button type="button" id="ed-close" aria-label="关闭编辑器">×</button>
+  </header>
+  <div id="ed-work">
+    <div id="ed-scroll">
+      <div id="ed-art">
+        <img id="ed-original" alt="编辑原图" draggable="false">
+        <canvas id="ed-mask" aria-label="在图上涂抹选区"></canvas>
+        <img id="ed-result" alt="新版本" hidden draggable="false">
+      </div>
+    </div>
+    <div id="ed-view">
+      <button type="button" id="ed-less" aria-label="缩小视图">−</button>
+      <button type="button" id="ed-fit" title="适应窗口">100%</button>
+      <button type="button" id="ed-more" aria-label="放大视图">＋</button>
+      <button type="button" id="ed-pan" aria-pressed="false" hidden>平移</button>
+      <button type="button" id="ed-compare" aria-pressed="false">查看原图</button>
+    </div>
+  </div>
+  <form id="ed-form">
+    <fieldset id="ed-controls">
+      <div id="ed-modes" role="group" aria-label="编辑方式">
+        <button type="button" data-op="inpaint">局部重绘</button>
+        <button type="button" data-op="outpaint">扩图</button>
+        <button type="button" data-op="upscale">高清放大</button>
+        <button type="button" data-op="cutout">移除背景</button>
+      </div>
+      <div id="ed-background" hidden>
+        <label for="ed-method">处理方式</label>
+        <select id="ed-method"><option value="cutout">模型自动去背景</option><option value="erase">手动涂抹擦除</option></select>
+      </div>
+      <div id="ed-provider">
+        <label for="ed-model">图片模型</label>
+        <select id="ed-model"></select>
+        <a href="/my-config" target="_blank" rel="noopener" id="ed-config">配置模型的编辑能力 ↗</a>
+      </div>
+      <div id="ed-brushes">
+        <div class="ed-row">
+          <button type="button" id="ed-pen" aria-pressed="true">画笔</button>
+          <button type="button" id="ed-rubber" aria-pressed="false">橡皮</button>
+          <button type="button" id="ed-undo">撤销</button>
+          <button type="button" id="ed-redo">重做</button>
+          <button type="button" id="ed-clear">清空</button>
+        </div>
+        <label for="ed-width">笔刷直径 <output id="ed-px"></output></label>
+        <input id="ed-width" type="range" min="2" max="300" value="48">
+      </div>
+      <div id="ed-expand" hidden>
+        <label for="ed-ratio">画布比例</label>
+        <select id="ed-ratio">
+          <option value="original">原比例</option><option value="1:1">1:1</option><option value="16:9">16:9</option>
+          <option value="9:16">9:16</option><option value="4:3">4:3</option><option value="3:4">3:4</option>
+        </select>
+        <label for="ed-padding">额外扩展 <output id="ed-percent"></output></label>
+        <input id="ed-padding" type="range" min="0" max="100" value="25" step="5">
+        <button id="ed-center" type="button" class="calm">原图居中</button>
+      </div>
+      <div id="ed-upscale" hidden>
+        <label for="ed-factor">放大倍数</label>
+        <select id="ed-factor"><option value="2">2 倍</option><option value="4">4 倍</option></select>
+      </div>
+      <p id="ed-help"></p>
+      <div id="ed-description">
+        <label for="ed-prompt">画面描述</label>
+        <textarea rows="3" maxlength="5000" id="ed-prompt" placeholder="描述希望在选区里出现的内容"></textarea>
+      </div>
+    </fieldset>
+    <div class="ed-submit">
+      <p id="ed-status" role="status"></p>
+      <p id="ed-cost"></p>
+      <button type="submit" id="ed-run" class="main">生成新版本</button>
+      <button id="ed-done" class="main" type="button" hidden>查看新版本</button>
+    </div>
+  </form>
+</dialog>
 
 <dialog class="view" id="view" aria-label="看作品" tabindex="-1">
   <div class="stage">
@@ -130,5 +306,6 @@
 
 <div class="dropzone" id="dropzone" hidden><p data-to="photo">松开就用这张图</p><p data-to="refs">放这边当参考图</p></div>
 <noscript><p class="notice">这个页面需要打开 JavaScript 才能用。</p></noscript>
+<!-- creative-tools -->
 </body>
 </html>

@@ -1,14 +1,4 @@
-"""无界画布网关：登录、排队、预计时间、播放和下载。
-
-启动：python src/gateway.py，配置全部来自环境变量，见 Settings.from_env。
-生成后端可替换：H3_BACKEND=colab 按需开关 Colab 显卡，comfy 直接连 ComfyUI，mock 为本机模拟。
-另外可以在管理页配外部接口（地址 + 密钥），和显卡并存，见 channels.py。
-
-后端要有：name、scale、warm（模型已加载好）、alive()、generate(spec, out, on_step, on_phase)。
-可选：cold_s（这次开机预计多等几秒）、offline_reason（离线时给用户看的短句）、
-release()（空闲时关显卡，返回 False 表示没关）、close()。抛出的异常带 user_message 时，原样给用户看。
-设了 H3_MANUAL_GPU=1 时由管理员点按钮开关显卡，后端还要有 prepare() 和 ready，见 session.py。
-"""
+"""无界画布网关。应用启动仅使用视频接口，旧本地后端保留给兼容性测试。"""
 import base64
 import hashlib
 import hmac
@@ -41,10 +31,17 @@ from starlette.exceptions import HTTPException
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import channels
 import personal
+import providers
+import usage
+from shared_models import Shared
+import screenplay
+from shot_batches import Batches, channel_stamp
+from library import Library
+import picture_editor
 import h3core
 from basics import BEIJING, Fail, file_words, save_backup, write_json
 from boards import Boards
-from friends import Friends, User, changes, clean_name, password_hash
+from friends import CAPS, Friends, User, changes, clean_name, password_hash
 from session import Bark, GpuLost, Session
 
 log = logging.getLogger("h3")
@@ -90,7 +87,7 @@ class Settings:
     data: Path
     output: Path = None
     backup: Path = None
-    backend: str = "comfy"
+    backend: str = "api"
     comfy_host: str = "127.0.0.1:18000"
     comfy_dir: Path = Path("/content/ComfyUI")
     mock_speed: float = 20
@@ -115,7 +112,7 @@ class Settings:
         if not env.get("H3_CONFIG") or not env.get("H3_DATA"):
             raise SystemExit("请设置 H3_CONFIG（账号配置 JSON）和 H3_DATA（数据目录）")
         return cls(config=path("H3_CONFIG"), data=path("H3_DATA"), output=path("H3_OUTPUT"),
-                   backup=path("H3_BACKUP"), backend=env.get("H3_BACKEND", "comfy"),
+                   backup=path("H3_BACKUP"), backend="api",
                    comfy_host=env.get("H3_COMFY_HOST", "127.0.0.1:18000"),
                    comfy_dir=Path(env.get("H3_COMFY_DIR", "/content/ComfyUI")),
                    mock_speed=float(env.get("H3_MOCK_SPEED", 20)),
@@ -580,10 +577,14 @@ class Job:
     actual_seconds: float = None  # MP4 的实测播放时长
     refs: int = 0               # 放了几张参考图
     deleted: float = None       # 删掉的时间。文件和要求都清掉，只留一条空记录算每天的条数
-    channel: str = ""           # 空表示显卡，personal 表示本人的接口，否则为共享接口编号
+    channel: str = ""           # 空表示显卡，personal 和 model-* 为个人接口，其余为共享接口
+    quota_exempt: bool = False
+    rejected: bool = False
+    channel_stamp: str = ""
     personal_revision: str = ""
     remote: str = ""            # 接口给的任务号。重启后靠它接着问，不重新提交
     out_label: str = ""         # 接口实际会出的比例和分辨率，例如 16:9 · 768p
+    library: dict = field(default_factory=dict)
     resolution: str = ""        # 用户选的分辨率，例如 768p。空着表示按画面自动选
 
     @property
@@ -625,6 +626,11 @@ class Live:
     sealed: bool = False        # 成片已经收下，来不及取消了
 
 
+class ApiOnly:
+    """网站不加载本地模型。只提供历史任务所需的计时基准。"""
+    name, scale, warm = "api", 1, False
+
+
 class Studio:
     def __init__(self, settings, config, backend, on_idle=None):
         self.s, self.config, self.backend, self.on_idle = settings, config, backend, on_idle
@@ -637,8 +643,13 @@ class Studio:
         self.eta = Eta(settings.data / "eta.json", backend)
         self.channels = channels.Channels(settings.data / "channels.json")
         self.personal = personal.Settings(settings.data)
+        self.shared_models = Shared(settings.data, self.personal.cipher)
+        self.usage = usage.Usage(settings.data)
         self.personal_http = personal.PublicHttp()
+        self.api_only = isinstance(backend, ApiOnly)
         self.prefs = channels.Prefs(settings.data / "site.json")
+        if self.api_only:
+            self.prefs.use_gpu = False
         self.http = channels.Http()
         self.api_lives = {}          # 走接口的任务各自一份进度，不跟显卡那条共用
         self._resume = []            # 重启前已经交给接口的，启动后接着问
@@ -650,7 +661,7 @@ class Studio:
         self.session = None     # 不是按钮模式时为空，有任务就自动开机
         if settings.manual_gpu and hasattr(backend, "prepare"):
             self.session = Session(self, Bark(settings.bark_url, settings.public_url))
-        elif settings.manual_gpu:
+        elif settings.manual_gpu and not self.api_only:
             log.warning("这个生成后端不能手动开关显卡，H3_MANUAL_GPU 不起作用")
         self._restore()
 
@@ -670,7 +681,11 @@ class Studio:
                 job.actual_seconds = media_seconds(self.video_path(job))
             self.jobs[job.id] = job
         for job in sorted(self.jobs.values(), key=lambda j: j.created):
-            if job.status == "running" and job.channel and job.remote:
+            if self.api_only and not job.channel and job.status in ("running", "queued"):
+                job.status, job.finished = "cancelled", time.time()
+                job.error = "原出片方式已下线，未转交付费接口。"
+                self._save(job)
+            elif job.status == "running" and job.channel and job.remote:
                 gone = max(0, time.time() - (job.started or job.created))
                 self.api_lives[job.id] = Live(time.monotonic() - gone, 0, 0, 100, gaps=[], phase="remote")
                 self._resume.append(job)
@@ -683,6 +698,7 @@ class Studio:
 
     def _save(self, job):
         write_json(self.dirs["jobs"] / f"{job.id}.json", asdict(job))
+        self.usage.video(job)
 
     def image_path(self, job):
         return self.dirs["images"] / f"{job.id}.jpg"
@@ -701,7 +717,7 @@ class Studio:
     def used_today(self, owner):
         """今天做了的，返回 (几条, 折算成几条额度)。"""
         today = datetime.now(BEIJING).date()
-        rows = [j.share for j in self.jobs.values() if j.owner == owner and j.status not in ("failed", "cancelled")
+        rows = [0 if j.quota_exempt else j.share for j in self.jobs.values() if j.owner == owner and j.status not in ("failed", "cancelled")
                 and datetime.fromtimestamp(j.created, BEIJING).date() == today]
         return len(rows), sum(rows)
 
@@ -718,15 +734,17 @@ class Studio:
             for job in self.jobs.values():
                 if (job.owner in users and job.status not in ("failed", "cancelled")
                         and datetime.fromtimestamp(job.created, BEIJING).date() == today):
-                    used[job.owner] += job.share
+                    used[job.owner] += 0 if job.quota_exempt else job.share
             return [{"id": u.id, "name": u.name, "joined": u.joined, "admin": u.admin, "disabled": u.disabled,
-                     "daily": u.daily, "gpu": u.gpu, "shared": u.shared, "today": used[u.name],
+                     "daily": u.daily, "gpu": u.gpu and not self.api_only, "shared": u.shared, "today": used[u.name],
+                     "shared_text": u.admin or u.shared_text, "shared_image": u.admin or u.shared_image,
+                     "count_personal": u.count_personal, **{k: getattr(u, k) for k in CAPS},
                      "seen": self.seen.get(u.name)} for u in users.values()]
 
-    def _limits(self, user, share, channel=None):
+    def _limits(self, user, share, channel=None, attempt=None):
         """调用方要拿着 cond。只管额度和队长，不看显卡开没开。"""
-        if user.daily is not None:
-            rest = user.daily - self.used_today(user.name)[1]
+        if user.daily is not None and (user.count_personal or not providers.is_personal(channel)):
+            rest = user.daily - self.used_today(user.name)[1] - self.usage.held_shares(user.name, attempt)
             if rest <= 0:
                 raise Fail(429, f"今天的 {user.daily} 条已经用完，明天再来。")
             if share > rest:
@@ -738,10 +756,11 @@ class Studio:
             if not user.admin and len(self.queue) >= self.config.total:
                 raise Fail(429, "现在排队的人太多，请过一会儿再提交。")
 
-    def check_limits(self, user, share=1):
+    def check_limits(self, user, share=1, force=False):
         # 图片尚未读取，先检查额度。队列限制只适用于确认走显卡的任务。
         with self.cond:
-            self._limits(user, share)
+            if force or user.count_personal:
+                self._limits(user, share)
 
     def latest_user(self, user):
         latest = self.config.users.get(user.name)
@@ -750,7 +769,7 @@ class Studio:
             raise Fail(401, "账号状态已变更，请重新登录。")
         return latest
 
-    def check_room(self, user, share=1, channel=""):
+    def check_room(self, user, share=1, channel="", attempt=None):
         with self.cond:
             user = self.latest_user(user)
             if not channel and not user.gpu:
@@ -765,9 +784,10 @@ class Studio:
                 if not user.admin:
                     reason = "现在还不能生成，请稍后再试。"
                 raise Fail(503, reason)
-            self._limits(user, share, channel)
+            self._limits(user, share, channel, attempt)
 
-    def submit(self, user, prompt, tier, data=None, source=None, seconds=SECONDS, refs=(), channel="", resolution="", revision=""):
+    def submit(self, user, prompt, tier, data=None, source=None, seconds=SECONDS, refs=(), channel="", resolution="", revision="",
+               attempt=None, stamp=None, meter_key=None):
         """data 是刚上传的图片内容；source 是已经存好的底图路径，两者给一个。refs 是参考图内容。
         网页明确提交出片方式。旧客户端未选时按账户默认设置。"""
         channel = (channel or "").strip()
@@ -786,8 +806,10 @@ class Studio:
         row = self._channel(user, channel) if channel else None
         if channel and not row:
             raise Fail(400, "这个接口不存在，或已经停用。")
-        if channel == "personal" and revision and revision != row["revision"]:
-            raise Fail(409, "个人接口已变更，请刷新再提交。")
+        if channel and revision and revision != row.get("revision"):
+            raise Fail(409, "接口已变更，请刷新再提交。")
+        if row and len(refs) > row.get("max_refs", h3core.REFS_MAX):
+            raise Fail(400, "该视频协议只支持一张首帧，请移除额外参考图。")
         if not channels.seconds_ok(row, seconds):
             if row:
                 lo, hi = channels.span(row)
@@ -798,12 +820,13 @@ class Studio:
             raise Fail(400, "这个接口没有这个分辨率。")
         if row and tier not in channels.offers(row):
             tier = "standard"       # 接口没有这一档，照实记成标准
-        self.check_room(user, max(1, (seconds + SECONDS - 1) // SECONDS), channel)
+        self.check_room(user, max(1, (seconds + SECONDS - 1) // SECONDS), channel, attempt)
         with self.decoding:
             if source:
                 try:
-                    img = Image.open(source)
-                    img.load()
+                    with Image.open(source) as original:
+                        scale = min(1, SOURCE_MAX_SIDE / max(original.size))
+                        img = h3core.fit_image(original, tuple(max(1, round(s * scale)) for s in original.size))
                 except OSError:
                     raise Fail(410, "原来的图片已经不在了，请重新上传。") from None
             else:
@@ -818,20 +841,33 @@ class Studio:
                 extra.append(small)
             width, height = h3core.pick_canvas(*img.size, TIERS[tier]["canvas"])
             label = channels.look(row, width, height, resolution) if row else ""
-            job = Job(secrets.token_hex(12), user.name, prompt, tier, width, height,
+            job = Job(attempt or secrets.token_hex(12), user.name, prompt, tier, width, height,
                       secrets.randbelow(2**48), time.time(), turbo=TIERS[tier]["turbo"], seconds=seconds, refs=len(extra),
                       channel=channel, out_label=label, resolution=resolution,
-                      personal_revision=row["revision"] if channel == "personal" else "")
+                      personal_revision=row["revision"] if providers.is_personal(channel) else "",
+                      channel_stamp=(channel_stamp(row) if channel and not providers.is_personal(channel) else ""))
             try:
                 for small, path in zip(extra, self.ref_paths(job)):
                     small.save(path, "JPEG", quality=92, subsampling=0)
                 img.save(self.image_path(job), "JPEG", quality=95, subsampling=0)
                 h3core.fit_image(img, (width // 2, height // 2)).save(self.frame_path(job), "JPEG", quality=86)
                 with self.cond:
-                    self.check_room(user, job.share, channel)   # 解码期间别人可能已经占了位置
-                    if channel == "personal" and not self.personal.for_job(job):
-                        raise Fail(409, "个人接口已变更，请刷新再提交。")
-                    self._save(job)
+                    self.check_room(user, job.share, channel, attempt)   # 解码期间别人可能已经占了位置
+                    if providers.is_personal(channel) and not self.personal.for_job(job):
+                        raise Fail(409, "接口已变更，请刷新再提交。")
+                    current = self.latest_user(user)
+                    if job.channel_stamp and (channel_stamp(self._channel(current, channel)) != job.channel_stamp or
+                                              stamp and stamp != job.channel_stamp):
+                        raise Fail(409, "共享接口已变更，请重新确认。")
+                    payer = "gpu" if not channel else "personal" if providers.is_personal(channel) else "shared"
+                    job.quota_exempt = payer == "personal" and not current.count_personal
+                    model = {**(row or {"price":"0"}), "id": channel or "gpu"}
+                    self.usage.begin(current, usage.entry(job.id, "video", model, seconds, payer, "video", key=meter_key))
+                    try:
+                        self._save(job)
+                    except Exception:
+                        self.usage.finish(job.id, "failed", "未能保存任务，未派发。")
+                        raise
                     self.jobs[job.id] = job
                     if job.channel:
                         self._arm_api(job)
@@ -879,15 +915,42 @@ class Studio:
         if not self.can_personal(user):
             raise Fail(403, "管理员已关闭个人接口，请使用已授权的显卡或共享接口。")
 
+    def content_model(self, user, ident):
+        user = self.latest_user(user)
+        if not isinstance(ident, str):
+            raise Fail(400, "请选择模型。")
+        if ident.startswith("shared-"):
+            return self.shared_models.resolve(user, ident)
+        self.require_personal(user)
+        return providers.resolve(self.personal.read(user), ident)
+
+    def model_view(self, user, editor=False):
+        return self.shared_models.view(user, self.personal.read(user), self.can_personal(user), editor)
+
+    def invoke(self, user, row, operation, execute, attempt=None, key=None):
+        def authorize():
+            with self.cond:
+                current = self.latest_user(user)
+                if self.content_model(current, row["id"]) != row:
+                    raise Fail(409, "模型已变更，请重新确认。")
+                return current
+        return self.usage.run(user, row, operation, execute, attempt, key, authorize)
+
     def _resolve_channel(self, user, channel):
         if channel == "gpu":
+            if self.api_only:
+                raise Fail(409, "原出片方式已下线，请重新选择视频接口。")
             return ""
         if channel:
             return channel
         settings = self.personal.read(user)
         chosen = settings.get("default")
+        if self.api_only and chosen in ("", "gpu"):
+            raise Fail(409, "原出片方式已下线，请在「我的配置」选择视频接口。")
         if chosen is not None:
             return chosen
+        if settings.get("video_choice_required"):
+            raise Fail(409, "原来的模型已经删除，请重新选择出片方式。")
         if user.gpu and self.prefs.use_gpu:
             return ""
         enabled = self.channels.public() if user.shared else []
@@ -895,11 +958,15 @@ class Studio:
             return enabled[0]["id"]
         if not enabled:
             if not self.can_personal(user):
-                raise Fail(403, "暂无可用的出片方式，请联系管理员开通显卡或共享接口。")
+                raise Fail(403, "暂无可用的出片方式，请联系管理员授权共享视频接口。")
             raise Fail(400, "还没有可用的视频接口，请到「我的配置」添加自己的接口。")
         raise Fail(400, "请选择用哪个接口。")
 
     def _channel(self, user, channel):
+        if channel.startswith("model-"):
+            self.require_personal(user)
+            row = providers.resolve(self.personal.read(user), channel)
+            return row if row and row["category"] == "video" else None
         if channel == "personal":
             self.require_personal(user)
             return self.personal.read(user).get("channel")
@@ -909,10 +976,10 @@ class Studio:
         return row if row and row.get("enabled") else None
 
     def _job_channel(self, job):
-        return self.personal.for_job(job) if job.channel == "personal" else self.channels.get(job.channel)
+        return self.personal.for_job(job) if providers.is_personal(job.channel) else self.channels.get(job.channel)
 
     def _channel_label(self, job):
-        return "我的接口" if job.channel == "personal" else self.channels.label(job.channel)
+        return "我的接口" if providers.is_personal(job.channel) else self.channels.label(job.channel)
 
     def _channel_typical(self, job):
         return (self._job_channel(job) or {}).get("typical_s") or 180
@@ -955,6 +1022,7 @@ class Studio:
             if self.s.backup and job.backup:
                 files.append(self.s.backup / self._backup_name(job))
             job.deleted, job.prompt, job.error = time.time(), "", None
+            job.library = {}
             self._save(job)
         for path in files:
             path.unlink(missing_ok=True)
@@ -1051,10 +1119,13 @@ class Studio:
                "tier_label": TIERS.get(job.tier, {}).get("label", ""), "width": job.width, "height": job.height, "created": job.created,
                "seconds": job.seconds, "refs": job.refs, "out_label": job.out_label, "finished": job.finished, "took_s": job.took_s, "error": job.error, "silent": job.silent,
                "mine": job.owner == user.name, "owner": job.owner}
+        if out["mine"]:
+            out["favorite"] = job.library.get("favorite", False)
+            out["meta_rev"] = job.library.get("rev", 0)
         if job.channel:
             out["channel"] = job.channel
             out["channel_name"] = self._channel_label(job)
-            if job.channel == "personal":
+            if providers.is_personal(job.channel):
                 if out["mine"]:
                     out["revision"] = job.personal_revision
                 else:
@@ -1132,13 +1203,17 @@ class Studio:
             allow_gpu = user.gpu and self.prefs.use_gpu
             available = self.channels.public() if user.shared else []
             allow_personal = self.can_personal(user)
-            needs_choice = not allow_personal and prefs.get("default") == "personal"
+            needs_choice = bool((self.api_only and prefs.get("default") in ("", "gpu")) or
+                                prefs.get("video_choice_required") or
+                                (not allow_personal and providers.is_personal(prefs.get("default"))))
+            if allow_personal:
+                available.extend(providers.video_options(prefs))
             if allow_personal and prefs.get("channel"):
                 available.append(personal.public(prefs["channel"]))
             if not allow_gpu:
                 ready = bool(available)
                 reason = None if ready else ("还没有可用的视频接口。" if allow_personal else
-                                             "暂无可用的出片方式，请联系管理员开通显卡或共享接口。")
+                                             "暂无可用的出片方式，请联系管理员授权共享视频接口。")
                 queue = {"count": 0, "wait_s": 0, "hold": None, "people": 0, "suggest": None, "cold_s": 0, "boot": False}
                 online = ready
             else:
@@ -1151,11 +1226,12 @@ class Studio:
             if user.admin and self.session and (self.prefs.use_gpu or self.session.mode != "off"):
                 gpu = self.session.view(True)
             return {"online": online, "offline_reason": reason, "use_gpu": allow_gpu, "gpu": gpu,
-                    "access": {"gpu": user.gpu, "shared": user.shared, "gpu_enabled": self.prefs.use_gpu,
+                    "access": {"gpu": user.gpu and not self.api_only, "shared": user.shared, "gpu_enabled": self.prefs.use_gpu,
                                "personal": allow_personal, "personal_enabled": self.prefs.allow_personal},
                     **gallery, "jobs": [self.view(j, user, rows) for j in shown],
                     "channels": available, "default_channel": None if needs_choice else prefs.get("default"),
                     "needs_choice": needs_choice,
+                    "models": self.model_view(user),
                     "shared_channels": self.channels.availability(), "queue": queue,
                     "tiers": tiers, "today": {"used": self.used_today(user.name)[user.daily is not None], "limit": user.daily}}
 
@@ -1172,8 +1248,9 @@ class Studio:
     # --- 后台线程 ---
 
     def start(self):
-        self._thread = threading.Thread(target=self._loop, daemon=True, name="h3-worker")
-        self._thread.start()
+        if not self.api_only:
+            self._thread = threading.Thread(target=self._loop, daemon=True, name="h3-worker")
+            self._thread.start()
         if self.session:
             self.session.run()
             log.info("显卡由管理员点按钮开和关")
@@ -1300,13 +1377,15 @@ class Studio:
                     "timeout": max(900, estimate * 5), "stop": lambda: live.stop}
             if job.channel:
                 row = self._job_channel(job)
+                if job.channel_stamp and (not row or channel_stamp(row) != job.channel_stamp):
+                    raise channels.Rejected("共享接口已变更，请核对原接口记录。")
                 if not row or not (row.get("enabled") or job.remote):      # 已经交出去的照样取回来
                     raise channels.ApiFail("这个接口已经停用。")
                 log.info("任务 %s 走接口 %s", job.id, self._channel_label(job))
                 if job.resolution:
                     spec["resolution"] = job.resolution
                 spec.update(timeout=channels.TIMEOUT, task=job.remote, on_task=on_task, paused=lambda: self.stopping)
-                http = self.personal_http if job.channel == "personal" else self.http
+                http = self.personal_http if providers.is_personal(job.channel) else self.http
                 channels.run(row, spec, part, on_step, on_phase, http)
             else:
                 self.backend.generate(spec, part, on_step, on_phase)
@@ -1331,19 +1410,19 @@ class Studio:
                 job.status, job.finished, job.took_s = "done", time.time(), round(took, 1)
                 job.actual_seconds = duration
                 job.silent = peak is not None and peak < SILENT_PEAK
-                if job.channel and job.channel != "personal":
+                if job.channel and not providers.is_personal(job.channel):
                     self.channels.learn(job.channel, took - live.queued_gpu)
                 elif not job.channel and not live.restarted:
                     self.eta.learn(*job.size, took - live.queued_gpu, tail, live.expected, job.seconds, job.refs)
             log.info("任务 %s 完成，用时 %.1f 秒%s", job.id, took, "，几乎没有声音" if job.silent else "")
-            if job.channel and job.channel != "personal":
+            if job.channel and not providers.is_personal(job.channel):
                 self._maybe_balances()
         except channels.Paused:
             log.info("任务 %s 先放着，重启后接着等", job.id)
         except Exception as e:
             if live.stop:
                 log.info("任务 %s 已取消：%s", job.id, type(e).__name__)
-            elif job.channel == "personal":
+            elif providers.is_personal(job.channel):
                 log.warning("个人接口任务 %s 失败，%s", job.id, type(e).__name__)
             elif isinstance(e, channels.ApiFail):       # 对方说的原因就够了，不用整段堆栈
                 log.warning("任务 %s 失败：%s", job.id, e.user_message)
@@ -1355,6 +1434,8 @@ class Studio:
                     job.status, job.finished = "cancelled", time.time()
             elif job.status != "done":
                 with self.cond:
+                    job.rejected = isinstance(e, channels.Rejected) and not (job.remote and job.channel_stamp and
+                                   channel_stamp(self._job_channel(job) or {}) != job.channel_stamp)
                     job.status, job.finished, job.error = "failed", time.time(), friendly(e)
             self._probed = float("-inf")    # 马上确认后端还在不在
         finally:
@@ -1414,8 +1495,8 @@ class Studio:
             log.exception("关显卡出错")
 
 
-def read_image(data):
-    """真正解码一遍，返回转正、去透明、去掉元数据的 RGB 图。"""
+def read_image(data, *, original=False):
+    """先校验并转正。图片作品保留透明通道，视频输入铺白底、缩放。"""
     if not data:
         raise Fail(400, "请先选一张图片。")
     if len(data) > IMAGE_MAX_BYTES:
@@ -1434,6 +1515,11 @@ def read_image(data):
     try:
         img.load()
         img = ImageOps.exif_transpose(img)
+        if original:
+            alpha = "A" in img.getbands() or "transparency" in img.info
+            clean = img.convert("RGBA" if alpha else "RGB")
+            clean.info.clear()
+            return clean
         k = min(1, SOURCE_MAX_SIDE / max(img.size))
         return h3core.fit_image(img, (max(1, round(img.width * k)), max(1, round(img.height * k))))
     except Exception:
@@ -1498,6 +1584,8 @@ def load_secret(path):
 
 
 def make_backend(settings):
+    if settings.backend == "api":
+        return ApiOnly()
     if settings.backend == "mock":
         return MockBackend(settings.mock_speed, settings.data / "mock_offline")
     if settings.backend == "comfy":
@@ -1524,6 +1612,8 @@ def web_page(name, initial=None):
         return f'{match["attr"]}{url}?v={versions[url]}'
 
     html = (WEB / name).read_text(encoding="utf-8")
+    if "<!-- creative-tools -->" in html:
+        html = html.replace("<!-- creative-tools -->", (WEB / "creative-tools.html").read_text(encoding="utf-8"))
     html = _ASSET.sub(versioned, html)
     if initial is not None:
         # 只在已鉴权的 no-store 页面附带首屏数据，用户输入不能结束 JSON 标签。
@@ -1538,8 +1628,10 @@ def create_app(settings, backend=None, on_idle=None):
     config = Config(settings.config, friends)
     auth, guard = Auth(config, load_secret(settings.data / "secret.key")), LoginGuard(settings.client_ip_header)
     registration_guard = LoginGuard(settings.client_ip_header)
-    studio = Studio(settings, config, backend or make_backend(settings), on_idle)
+    # 仅显式注入的旧后端保留原测试路径，环境变量不能启用本地任务。
+    studio = Studio(settings, config, backend if backend is not None else ApiOnly(), on_idle)
     boards = Boards(settings.data, settings.backup, studio)
+    library = Library(boards)
     cookie = "h3_session" if settings.insecure_cookie else "__Host-h3_session"
 
     @asynccontextmanager
@@ -1603,7 +1695,7 @@ def create_app(settings, backend=None, on_idle=None):
     def live_state(request, user, everyone=False, **options):
         out = studio.state(user, everyone, **options)
         out["me"] = identity(request, user)
-        out["limits"] = {"prompt": PROMPT_MAX, "image_mb": IMAGE_MAX_BYTES >> 20, "seconds": SECONDS,
+        out["limits"] = {"count_personal": user.count_personal, "prompt": PROMPT_MAX, "image_mb": IMAGE_MAX_BYTES >> 20, "seconds": SECONDS,
                          "lengths": LENGTHS, "refs": h3core.REFS_MAX}
         return out
 
@@ -1618,6 +1710,7 @@ def create_app(settings, backend=None, on_idle=None):
             live = live_state(request, user, summary=True)
             if live["access"]["personal"]:
                 live["editor"] = personal_config(user)
+                live["models"] = studio.model_view(user, editor=True)
             return web_page(name, live)
         live = live_state(request, user)
         with boards.lock:
@@ -1636,6 +1729,16 @@ def create_app(settings, backend=None, on_idle=None):
     @app.get("/my-config")
     def my_config_page(request: Request):
         return page(request, "my-config.html")
+
+    @app.get("/usage")
+    @app.get("/admin/models")
+    def model_page(request: Request):
+        user = auth.verify(request.cookies.get(cookie))
+        if not user:
+            return RedirectResponse("/login", 303)
+        if request.url.path == "/admin/models" and not user.admin:
+            return RedirectResponse("/", 303)
+        return web_page("usage.html", {"me": identity(request, user)})
 
     @app.get("/admin/users")
     @app.get("/admin")
@@ -1699,6 +1802,8 @@ def create_app(settings, backend=None, on_idle=None):
         return {"enabled": friends.registration}
 
     def create_user(body, public):
+        if studio.api_only and "gpu" in body:
+            raise Fail(400, "不再支持显卡授权。")
         config.refresh()
         taken = {*studio.owners(), *boards.owners(), *studio.personal.rows}
         return friends.add(body, config, taken, public)
@@ -1737,12 +1842,13 @@ def create_app(settings, backend=None, on_idle=None):
                 raise Fail(403, "管理员账号由服务器配置管理。")
             clearing = fields is None or "password" in fields
             if clearing and any(j.owner == target.name and j.status in ("queued", "running") and
-                                (fields is None or j.channel == "personal") for j in studio.jobs.values()):
+                                (fields is None or providers.is_personal(j.channel)) for j in studio.jobs.values()):
                 raise Fail(409, "还有任务在排队或生成，请先停用账号，等任务结束后再试。")
             friends.change(target, fields)
             if clearing and target.name in studio.personal.rows:
                 try:
-                    studio.personal.update(target, channel=None, default=None)
+                    studio.personal.update(target, channel=None, default=None, bindings={}, credentials={},
+                                           defaults={}, video_choice_required=False)
                 except OSError as exc:
                     log.error("账号 %s 旧个人配置清理失败：%s", target.id, exc)
                     raise Fail(500, "账号变更已生效，旧接口已失效，但未能清除加密记录。请检查数据卷。") from None
@@ -1751,6 +1857,8 @@ def create_app(settings, backend=None, on_idle=None):
     @app.post("/api/admin/users/{uid}")
     async def edit_user(uid: str, request: Request, user=Depends(host)):
         body = await read_body(request)
+        if studio.api_only and "gpu" in body:
+            raise Fail(400, "不再支持显卡授权。")
         return await run_in_threadpool(lambda: change_user(uid, changes(body)))
 
     @app.post("/api/admin/users/{uid}/delete")
@@ -1808,6 +1916,161 @@ def create_app(settings, backend=None, on_idle=None):
         if any(j.owner == user.name and j.channel == "personal" and j.status == "running"
                for j in studio.jobs.values()):
             raise Fail(409, "个人接口还有任务在制作，完成后再修改或删除。")
+
+    def model_settings(user):
+        user = studio.latest_user(user)
+        studio.require_personal(user)
+        return studio.personal.read(user)
+
+    @app.get("/api/my-config/connections")
+    def connections(user=Depends(current)):
+        with studio.cond:
+            user = studio.latest_user(user)
+            result = studio.model_view(user, editor=True)
+            if result is None:
+                studio.require_personal(user)
+            return result
+
+    @app.post("/api/my-config/catalog")
+    async def catalog(request: Request, user=Depends(writer)):
+        body = await read_body(request, 8192)
+        with studio.cond:
+            row = providers.prepare(model_settings(user), body, discovery=True)
+        found = await run_in_threadpool(providers.catalog, row, studio.personal_http)
+        return {"models": list(found)[:2000]}
+
+    @app.post("/api/my-config/connections/{action}")
+    async def change_connection(action: str, request: Request, user=Depends(writer)):
+        body = await read_body(request, 8192)
+        if action not in ("save", "delete", "default") or not isinstance(body.get("id", ""), str):
+            raise Fail(400, "请检查配置操作。")
+        with studio.cond:
+            if action == "default" and body.get("id", "").startswith("shared-"):
+                row = studio.content_model(user, body["id"])
+                if row["revision"] != body.get("revision"):
+                    raise Fail(409, "共享模型已变更，请刷新。")
+                defaults = dict(studio.personal.read(user).get("defaults", {}))
+                defaults[row["category"]] = row["id"]
+                studio.personal.update(user, defaults=defaults)
+                return {"ok": True}
+            settings = model_settings(user)
+            if action == "save":
+                row = providers.prepare(settings, body)
+            else:
+                row = providers.resolve(settings, body.get("id"))
+                if not row or row["revision"] != body.get("revision"):
+                    raise Fail(409, "配置已变更，请刷新页面。")
+        if action == "save" and row["category"] == "video":
+            await run_in_threadpool(providers.video_capabilities, row, studio.personal_http)
+        with studio.cond:
+            if model_settings(user) != settings:
+                raise Fail(409, "配置已变更，请刷新页面。")
+            if action != "default" and any(j.owner == user.name and j.channel == row["id"]
+                    and j.status in ("queued", "running") for j in studio.jobs.values()):
+                raise Fail(409, "该模型有进行中的视频，请先切换默认模型，等任务结束后再编辑或删除。")
+            changes = providers.change(settings, row, action)
+            studio.personal.update(user, **changes)
+        return {"ok": True}
+
+    def generate_content(user, body, plan=None, meter_key=None):
+        category, prompt = body.get("category"), body.get("prompt")
+        if category not in ("text", "image") or not isinstance(prompt, str) or not 0 < len(prompt.strip()) <= PROMPT_MAX:
+            raise Fail(400, "请选择文字或图片，并填写有效的提示词。")
+        with studio.cond:
+            row = studio.content_model(user, body.get("id"))
+            if not row or row["category"] != category or row["revision"] != body.get("revision"):
+                raise Fail(409, "模型已变更，请重新选择。")
+        sources = body.get("sources", [])
+        if (not isinstance(sources, list) or not all(isinstance(i, str) for i in sources)
+                or (sources and category != "image") or len(set(sources)) != len(sources)
+                or len(sources) > providers.IMAGE_LIMITS.get(row["protocol"], 0)):
+            raise Fail(400, "请检查参考图数量和接口的编辑能力。")
+        attempt = (plan or {}).get("attempt")
+        if category == "text":
+            return studio.invoke(user, row, "polish", lambda m: {"text": providers.generate(
+                m, studio.personal_http, prompt.strip())}, attempt, meter_key)
+        paths = [boards.asset_path(boards.asset(i, user)["id"]) for i in sources]
+        if any(not p.is_file() for p in paths):
+            raise Fail(410, "参考图已失效，请重新选择。")
+        if sum(p.stat().st_size for p in paths) > IMAGE_MAX_BYTES * 2:
+            raise Fail(413, "参考图合计不能超过 30 MB。")
+
+        def render(model):
+            data = providers.generate(model, studio.personal_http, prompt.strip(), paths)
+            with studio.decoding:
+                image = read_image(data, original=True)
+                info = {"operation": "edit" if paths else "generate", "prompt": prompt.strip(),
+                        "sources": sources, "model": row["model"], "favorite": False}
+                if plan:
+                    info["board_input"] = {**plan, "model": row["id"], "model_revision": row["revision"]}
+                try:
+                    saved = boards.store_asset(user, image, creation=info, png=True)
+                except OSError:
+                    raise Fail(500, "服务商已返回图片，但未能保存。请核对存储空间及服务商记录，避免重复扣费。") from None
+            return {"asset": saved}
+
+        with boards.reserve_asset(user):
+            return studio.invoke(user, row, "edit" if paths else "generate", render, attempt, meter_key)
+
+    @app.post("/api/create/content")
+    async def content(request: Request, user=Depends(writer)):
+        body = await read_body(request, 32768)
+        return await run_in_threadpool(generate_content, user, body, None, usage.request_key(request))
+
+    def run_assistant(user, fields, image, meter_key):
+        task = fields.get("task")
+        prompt = fields.get("prompt", "").strip()
+        style = fields.get("style", "").strip()
+        asset, job = fields.get("asset"), fields.get("job")
+        if task not in providers.TASKS or len(prompt) > PROMPT_MAX or len(style) > 120:
+            raise Fail(400, "请检查助手操作、文字和风格长度。")
+        count = int(image is not None) + bool(asset) + bool(job)
+        if count != int(task in providers.VISUAL):
+            raise Fail(400, "仅看图操作可以使用一张图片。")
+
+        def selected():
+            with studio.cond:
+                row = studio.content_model(user, fields.get("id"))
+                if not row or row["category"] != "text" or row["revision"] != fields.get("revision"):
+                    raise Fail(409, "文字模型已变更，请重新选择。")
+                if count and "vision" not in row.get("tools", "").split(","):
+                    raise Fail(400, "此模型未开启图片理解。")
+                return row
+
+        row = selected()
+        jpeg = None
+        if count:
+            with studio.decoding:
+                if asset:
+                    path = boards.asset_path(boards.asset(asset, user)["id"])
+                elif job:
+                    source = find(job, user)
+                    if source.owner != user.name:
+                        raise Fail(404, "没有找到该首帧。")
+                    path = studio.image_path(source)
+                else:
+                    path = None
+                if path:
+                    try:
+                        with Image.open(path) as original:
+                            original.thumbnail((1536, 1536))
+                            frame = h3core.fit_image(original, original.size)
+                    except OSError:
+                        raise Fail(410, "原图不可用，请重新选择。") from None
+                else:
+                    frame = read_image(image)
+                    frame.thumbnail((1536, 1536))
+                buf = io.BytesIO()
+                frame.save(buf, "JPEG", quality=88)
+                jpeg = buf.getvalue()
+            row = selected()
+        return studio.invoke(user, row, task, lambda m: {"text": providers.assist(
+            m, studio.personal_http, task, prompt, style, jpeg)}, key=meter_key)
+
+    @app.post("/api/create/assist")
+    async def assistant(request: Request, user=Depends(writer)):
+        fields, image = await read_form(request, {"task", "prompt", "style", "asset", "job", "id", "revision"})
+        return await run_in_threadpool(run_assistant, user, fields, image, usage.request_key(request))
 
     @app.get("/api/my-config")
     def personal_config(user=Depends(current)):
@@ -1886,31 +2149,33 @@ def create_app(settings, backend=None, on_idle=None):
         seconds = text.get("seconds", str(SECONDS))
         job = await run_in_threadpool(studio.submit, user, text.get("prompt", ""), text.get("tier", "standard"),
                                       data, source, int(seconds) if re.fullmatch(r"[0-9]{1,3}", seconds) else 0, refs,
-                                      text.get("channel", ""), text.get("resolution", ""), text.get("revision", ""))
+                                      text.get("channel", ""), text.get("resolution", ""), text.get("revision", ""),
+                                      meter_key=usage.request_key(request))
         return JSONResponse({"id": job.id}, 202)
 
-    def boss(user=Depends(writer)):
-        if not user.admin:
-            raise Fail(403, "只有管理员能开关显卡。")
-        if not studio.session:
-            raise Fail(409, "现在是有任务就自动开机，不用手动开。")
-        return user
+    if not studio.api_only:
+        def boss(user=Depends(writer)):
+            if not user.admin:
+                raise Fail(403, "只有管理员能开关显卡。")
+            if not studio.session:
+                raise Fail(409, "现在是有任务就自动开机，不用手动开。")
+            return user
 
-    @app.post("/api/gpu/start")
-    async def gpu_start(request: Request, user=Depends(boss)):
-        hours = (await read_body(request)).get("hours")
-        studio.session.start(hours)
-        return {"ok": True}
+        @app.post("/api/gpu/start")
+        async def gpu_start(request: Request, user=Depends(boss)):
+            hours = (await read_body(request)).get("hours")
+            studio.session.start(hours)
+            return {"ok": True}
 
-    @app.post("/api/gpu/cancel")
-    def gpu_cancel(user=Depends(boss)):
-        studio.session.cancel()
-        return {"ok": True}
+        @app.post("/api/gpu/cancel")
+        def gpu_cancel(user=Depends(boss)):
+            studio.session.cancel()
+            return {"ok": True}
 
-    @app.post("/api/gpu/close")
-    def gpu_close(user=Depends(boss)):
-        studio.session.close()
-        return {"ok": True}
+        @app.post("/api/gpu/close")
+        def gpu_close(user=Depends(boss)):
+            studio.session.close()
+            return {"ok": True}
 
     @app.get("/api/admin/channels")
     def channel_list(user=Depends(staff)):
@@ -1953,6 +2218,8 @@ def create_app(settings, backend=None, on_idle=None):
     async def site_settings(request: Request, user=Depends(host)):
         body = await read_body(request)
         with studio.cond:
+            if studio.api_only and "use_gpu" in body:
+                raise Fail(400, "本服务仅支持接口调用。")
             was_gpu = studio.prefs.use_gpu
             updated = studio.prefs.update(body)
         if was_gpu and not updated["use_gpu"]:
@@ -2003,13 +2270,95 @@ def create_app(settings, backend=None, on_idle=None):
 
     # --- 画布 ---
 
+    def edit_picture(user, aid, body, mask, meter_key):
+        source = boards.asset(aid, user)
+        path = boards.asset_path(aid)
+        edit = picture_editor.validate(source, body, mask)
+        remote = edit.operation in picture_editor.REMOTE
+
+        def resolved_model():
+            with studio.cond:
+                row = studio.content_model(user, body.get("id"))
+                if not row or row["category"] != "image" or row["revision"] != body.get("revision"):
+                    raise Fail(409, "图片模型已变更，请重新选择。")
+                if edit.operation not in row.get("tools", "").split(","):
+                    raise Fail(400, "所选模型尚未配置这项能力。")
+                return row
+
+        def save_version(row):
+            if remote:
+                with studio.decoding:
+                    payload = picture_editor.prepare(path, edit, mask)
+                # 解码期间权限或密钥可能已变，在发送原图前再次校验。
+                data = providers.edit_image(row, studio.personal_http, *payload)
+                with studio.decoding:
+                    image = picture_editor.finish(path, edit, mask, read_image(data, original=True))
+                model = row["model"]
+            else:
+                with studio.decoding:
+                    image = picture_editor.local(path, edit, mask)
+                model = "本地处理"
+            info = {"operation": edit.operation, "prompt": edit.prompt, "model": model,
+                    "sources": [aid], "favorite": False}
+            try:
+                with studio.decoding:
+                    return {"asset": boards.store_asset(user, image, creation=info, png=True)}
+            except OSError:
+                raise Fail(500, "新版本保存失败，原图已保留。请检查存储空间，使用接口时请先核对扣费。") from None
+
+        with boards.reserve_asset(user):
+            if remote:
+                return studio.invoke(user, resolved_model(), edit.operation, save_version, key=meter_key)
+            return save_version(None)
+
+    @app.post("/api/pictures/{aid}/edit")
+    async def picture_edit(aid: str, request: Request, user=Depends(writer)):
+        body, mask = await read_form(request, {"operation", "id", "revision", "prompt", "factor", "bounds"})
+        return await run_in_threadpool(edit_picture, user, aid, body, mask, usage.request_key(request))
+
+    @app.get("/api/library")
+    def materials(kind: str = "", page: int = 1, q: str = "", folder: str = "", project: str = "",
+                  favorite: bool = False, user=Depends(current)):
+        return library.list_items(user, kind, page, q, folder, project, favorite)
+
+    @app.post("/api/library/save")
+    async def save_material(request: Request, user=Depends(writer)):
+        return await run_in_threadpool(library.save, user, await read_body(request, 32768))
+
+    @app.post("/api/library/board")
+    async def place_material(request: Request, user=Depends(writer)):
+        return await run_in_threadpool(library.place, user, await read_body(request))
+
+    @app.get("/api/pictures")
+    def pictures(page: int = 1, favorites: bool = False, user=Depends(current)):
+        return boards.pictures(user, page, favorites)
+
+    @app.get("/api/pictures/{aid}")
+    def picture(aid: str, user=Depends(current)):
+        return boards.asset_view(boards.asset(aid, user))
+
+    @app.post("/api/pictures/{aid}/favorite")
+    async def favorite_picture(aid: str, request: Request, user=Depends(writer)):
+        body = await read_body(request)
+        return await run_in_threadpool(boards.favorite, user, aid, body.get("favorite"))
+
+    @app.post("/api/pictures/{aid}/board")
+    async def picture_board(aid: str, request: Request, user=Depends(writer)):
+        body = await read_body(request)
+        board_id = await run_in_threadpool(boards.place_picture, user, aid, body.get("board", ""), body.get("name"))
+        return {"id": board_id}
+
     @app.post("/api/assets")
-    async def add_asset(request: Request, user=Depends(writer)):
+    async def add_asset(request: Request, original: bool = False, user=Depends(writer)):
         boards.check_assets(user)
         _, data = await read_form(request, set())
 
         def work():
             with studio.decoding:
+                if original:
+                    with boards.reserve_asset(user):
+                        return boards.store_asset(user, read_image(data, original=True), png=True,
+                                                  creation={"operation": "upload", "sources": [], "favorite": False})
                 return boards.add_asset(user, read_image(data))
 
         return await run_in_threadpool(work)
@@ -2027,7 +2376,9 @@ def create_app(settings, backend=None, on_idle=None):
 
     @app.get("/api/assets/{asset_id}")
     def asset(asset_id: str, full: str = "", user=Depends(current)):
-        return send_file(boards.asset_path(boards.asset(asset_id, user)["id"], full != "1"), media_type="image/jpeg")
+        row = boards.asset(asset_id, user)
+        path = boards.asset_path(row["id"], full != "1")
+        return send_file(path, media_type="image/png" if path.suffix == ".png" else "image/jpeg")
 
     @app.get("/api/boards")
     def list_boards(user=Depends(current)):
@@ -2041,19 +2392,143 @@ def create_app(settings, backend=None, on_idle=None):
     def read_board(board_id: str, user=Depends(current)):
         return boards.full(board_id, user)
 
+    @app.post("/api/boards/{board_id}/plan")
+    async def board_plan(board_id: str, request: Request, user=Depends(writer)):
+        return boards.plan(board_id, user, await read_body(request, 32768))
+
+    @app.post("/api/boards/{board_id}/render")
+    async def board_render(board_id: str, request: Request, user=Depends(writer)):
+        body = await read_body(request, 32768)
+        if body.get("operation") != "image":
+            raise Fail(400, "请选择生图操作。")
+        plan = boards.plan(board_id, user, body)
+        if plan["model"] and plan["model"] != body.get("id"):
+            raise Fail(409, "模型选择已变化，请重新确认。")
+        params = {"category": "image", "prompt": plan["prompt"], "sources": plan["sources"],
+                  "id": body.get("id"), "revision": body.get("revision")}
+        return await run_in_threadpool(generate_content, user, params, plan, usage.request_key(request))
+
+    def run_shot_video(board_id, user, body, meter_key):
+        if not body.get("shot") or body.get("operation") != "video":
+            raise Fail(400, "请选择要生成视频的分镜。")
+        plan = boards.plan(board_id, user, body)
+        channel = body.get("id")
+        if not isinstance(channel, str) or not channel or channel.strip() != channel or (plan["model"] and plan["model"] != channel):
+            raise Fail(409, "所选视频接口已变化，请重新确认。")
+        if providers.is_personal(channel) and not body.get("revision"):
+            raise Fail(409, "请重新选择个人视频接口。")
+        if len(plan["sources"]) > h3core.REFS_MAX:
+            raise Fail(400, f"视频最多支持 {h3core.REFS_MAX} 张参考图。")
+        return submit_video(user, body, plan, meter_key=meter_key)
+
+    def submit_video(user, body, plan, attempt=None, stamp=None, meter_key=None):
+        channel = body["id"]
+        first = boards.asset_path(boards.asset(plan["first"], user)["id"])
+        refs = []
+        with studio.decoding:
+            for aid in plan["sources"]:
+                try:
+                    with Image.open(boards.asset_path(boards.asset(aid, user)["id"])) as source:
+                        source.thumbnail((REF_MAX_SIDE, REF_MAX_SIDE))
+                        buf = io.BytesIO()
+                        h3core.fit_image(source, source.size).save(buf, "JPEG", quality=92)
+                        refs.append(buf.getvalue())
+                except OSError:
+                    raise Fail(410, "参考图已不可用，请重新选择。") from None
+        if not attempt and boards.plan(plan["board"], user, body) != plan:
+            raise Fail(409, "分镜已变更，请重新预览。")
+        job = studio.submit(user, plan["prompt"], "standard", source=first, seconds=plan["seconds"],
+                            refs=refs, channel=channel, revision=body.get("revision", ""), attempt=attempt, stamp=stamp, meter_key=meter_key)
+        return {"id": job.id}
+
+    batches = Batches(boards, generate_content, submit_video)
+    app.state.batches = batches
+    studio.usage.recover(studio.jobs, batches.rows)
+
+    @app.get("/api/admin/shared-models")
+    def shared_models(user=Depends(staff)):
+        with studio.cond:
+            return studio.shared_models.admin()
+
+    @app.post("/api/admin/shared-models/{action}")
+    async def shared_change(action: str, request: Request, user=Depends(host)):
+        body = await read_body(request, 8192)
+        with studio.cond:
+            if action != "catalog":
+                return studio.shared_models.change(body, action)
+            row = studio.shared_models.prepare(body, True)
+        return {"models": list(await run_in_threadpool(providers.catalog, row, studio.personal_http))}
+
+    @app.get("/api/usage")
+    def usage_report(request: Request, everyone: bool = False, page: int = 1, user=Depends(current)):
+        if everyone and not user.admin:
+            raise Fail(403, "仅管理员可查看全站记录。")
+        report = studio.usage.report(user, everyone, request.query_params, page)
+        report["limits"] = {k: getattr(user, k) for k in (*CAPS, "count_personal", "daily")}
+        return report
+
+    @app.post("/api/usage/{ident}/reconcile")
+    async def reconcile(ident: str, request: Request, user=Depends(writer)):
+        body = await read_body(request)
+        batch = await run_in_threadpool(studio.usage.reconcile, user, ident, body)
+        if batch and body["result"] == "failed":
+            batches.mark_rejected(batch, ident)
+        return {"ok": True}
+
+    @app.post("/api/boards/{board_id}/script")
+    async def draft_script(board_id: str, request: Request, user=Depends(writer)):
+        body = await read_body(request, 1048576)
+        boards.board(board_id, user)
+        if body.get("stage") == "apply":
+            return await run_in_threadpool(screenplay.apply, boards, user, board_id, body)
+        with studio.cond:
+            ident = body.get("id")
+            row = studio.content_model(user, ident)
+            if not row or row["category"] != "text" or row["revision"] != body.get("revision"):
+                raise Fail(409, "请重新选择文字模型。")
+        return await run_in_threadpool(studio.invoke, user, row, "script-" + str(body.get("stage")),
+                                       lambda m: screenplay.suggest(body, m, studio.personal_http),
+                                       key=usage.request_key(request))
+
+    @app.get("/api/boards/{board_id}/batches")
+    def batch_history(board_id: str, user=Depends(current)):
+        return {"batches": batches.history(board_id, user)}
+
+    @app.post("/api/boards/{board_id}/batches/{action}")
+    async def batch_action(board_id: str, action: str, request: Request, user=Depends(writer)):
+        body = await read_body(request, 8192)
+        key, rev = body.get("id"), body.get("rev")
+        if action == "preview":
+            return await run_in_threadpool(batches.preview, board_id, user, body)
+        if not isinstance(key, str):
+            raise Fail(400, "请指定计划。")
+        if action == "confirm":
+            return await run_in_threadpool(batches.confirm, board_id, user, key)
+        if action == "collect":
+            return await run_in_threadpool(batches.collect, board_id, user, key, rev)
+        return await run_in_threadpool(batches.control, board_id, user, key, action, rev)
+
+    @app.post("/api/boards/{board_id}/shot-video")
+    async def shot_video(board_id: str, request: Request, user=Depends(writer)):
+        return await run_in_threadpool(run_shot_video, board_id, user, await read_body(request), usage.request_key(request))
+
     @app.post("/api/boards/{board_id}")
     async def save_board(board_id: str, request: Request, user=Depends(writer)):
-        body = await read_body(request, 131072)
+        body = await read_body(request, 6 * 1024 * 1024 if request.query_params.get("format") == "2" else 131072)
         return {"rev": await run_in_threadpool(boards.save, board_id, user, body)}
 
     @app.post("/api/boards/{board_id}/delete")
     def delete_board(board_id: str, user=Depends(writer)):
-        boards.delete(board_id, user)
+        with boards.lock:
+            linked = batches.owned(board_id, user)
+            boards.delete(board_id, user)
+            for batch in linked:
+                batches.sync(batch)
         return {"ok": True}
 
     @app.post("/api/boards/{board_id}/film")
-    def export_film(board_id: str, user=Depends(writer)):
-        return {"id": boards.export(board_id, user)}
+    def export_film(board_id: str, timeline: str = "story", rev: int = None, reviewed: bool = False, user=Depends(writer)):
+        return {"id": boards.export(board_id, user, timeline, rev, reviewed)}
 
     @app.get("/api/films/{film_id}/video")
     def film_video(film_id: str, download: str = "", user=Depends(current)):
@@ -2079,7 +2554,7 @@ def setup_log(data):
 
 
 def serve(settings, on_idle=None):
-    """同一进程里启动（Colab 里可以传 on_idle=runtime.unassign）。"""
+    """以接口模式运行网站。"""
     import uvicorn
 
     setup_log(settings.data)

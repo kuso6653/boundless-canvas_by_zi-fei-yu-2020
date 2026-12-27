@@ -110,3 +110,13 @@ form .problem { font-size: 14px; margin-top: 12px; }
   form { padding: 18px; }
   .rights label { font-size: 14px; }
 }
+
+#caps { background:var(--paper); padding:12px 14px; border-radius:12px }
+#caps summary { cursor:pointer; font-weight:600 }
+#caps small { display:block; line-height:1.6; margin-bottom:12px }
+#caps .quota { justify-content:space-between }
+.caps-grid { display:grid; grid-template-columns:repeat(3,minmax(0,1fr)); gap:10px; padding:12px 0; font-size:13px }
+#editor { max-height:90dvh; overflow:auto }
+.grants { gap:4px; flex-wrap:wrap }
+#editor footer { position:sticky; bottom:-24px; background:var(--panel); padding-block:14px; margin-bottom:-14px; z-index:1 }
+@media(max-width:800px) { #editor footer { bottom:-18px } }

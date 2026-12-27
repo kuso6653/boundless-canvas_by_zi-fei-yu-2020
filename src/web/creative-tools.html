@@ -1,0 +1,86 @@
+<dialog id="prompt-studio" class="ct" aria-labelledby="ct-title">
+  <header><h2 id="ct-title">提示词助手</h2><button type="button" class="ct-close" id="assist-close" aria-label="关闭助手">×</button></header>
+  <div class="ct-body">
+    <div class="ct-pair">
+      <label id="task-label">操作<select id="assist-task"></select></label>
+      <label><span id="assist-title">文字模型</span><select id="assist-model"></select></label>
+    </div>
+    <label id="style-label" hidden>目标风格<input id="assist-style" maxlength="120" placeholder="例如 水彩插画、傍晚的柔光"></label>
+    <label id="visual-label" hidden><img id="assist-ref" alt="将发送的图片"><span>仅发送这张图和下方文字。</span></label>
+    <label>原稿与要求<textarea id="assist-input" rows="4" maxlength="5000" placeholder="可以在这里试写，采用前不会更改原稿。"></textarea></label>
+    <div class="ct-line"><span id="assist-note" class="ct-note"></span><button class="calm" type="button" id="assist-run">生成提示词</button></div>
+    <p id="assist-status" role="status" hidden></p>
+    <div id="assist-result" hidden>
+      <label id="draft-label">建议稿<textarea id="draft-result" rows="5"></textarea></label>
+      <img id="image-result" alt="生成的首帧预览" hidden>
+      <div class="ct-line">
+        <a id="assist-download" download="首帧.png" hidden>下载图片</a>
+        <button type="button" class="quiet" id="assist-discard">放弃</button>
+        <button type="button" class="main" id="assist-apply">采用提示词</button>
+      </div>
+    </div>
+  </div>
+</dialog>
+
+<dialog id="materials" class="ct" aria-labelledby="lib-title">
+  <header><h2 id="lib-title">素材库</h2><button type="button" class="ct-close" id="lib-close" aria-label="关闭素材库">×</button></header>
+  <div class="ct-body">
+    <div id="lib-browser">
+      <div class="ct-line">
+        <div id="lib-tabs" role="group" aria-label="素材类型"></div>
+        <button id="lib-create" type="button" class="main">＋ 新建设定</button>
+      </div>
+      <div class="lib-filters">
+        <input id="lib-search" type="search" aria-label="搜索素材" placeholder="搜索名称、标签或提示词">
+        <select id="lib-folder" aria-label="筛选文件夹"></select>
+        <select id="lib-project" aria-label="筛选画布"></select>
+        <button id="lib-starred" type="button" aria-pressed="false">☆ 收藏</button>
+      </div>
+      <p class="ct-note" id="lib-count" role="status"></p>
+      <div id="lib-grid"></div>
+      <div id="lib-pages" class="ct-line" hidden>
+        <button type="button" class="quiet" id="lib-prev">上一页</button>
+        <span id="lib-page"></span>
+        <button type="button" class="quiet" id="lib-next">下一页</button>
+      </div>
+    </div>
+    <form id="lib-form" hidden>
+      <button type="button" class="quiet" id="lib-back">← 返回素材库</button>
+      <div class="lib-columns">
+        <div id="lib-art">
+          <img id="lib-image" alt="素材预览" hidden>
+          <video controls playsinline id="lib-video" hidden></video>
+          <div id="lib-refs"></div>
+          <button type="button" id="lib-add-ref" class="calm">从素材库选图</button>
+          <span class="ct-note" id="lib-ref-hint">第一张用作封面，最多 8 张。更改设定不会替换画布中的旧版本。</span>
+        </div>
+        <div class="lib-fields">
+          <label id="lib-kind-label">类型<select id="lib-kind"><option value="character">角色</option><option value="scene">场景</option></select></label>
+          <label>名称<input id="lib-name" maxlength="64" autocomplete="off" placeholder="为素材命名"></label>
+          <div class="ct-pair">
+            <label>文件夹<input id="lib-directory" list="lib-folders" maxlength="48" placeholder="可输入新名称"></label>
+            <datalist id="lib-folders"></datalist>
+            <label>标签<input id="lib-tags" placeholder="用逗号分隔"></label>
+          </div>
+          <label id="lib-description-label">设定<textarea rows="4" maxlength="5000" id="lib-description"></textarea></label>
+          <div class="ct-line" id="lib-writing">
+            <button type="button" class="calm" id="lib-assist">整理设定</button>
+            <button type="button" class="calm" id="lib-turn">三视图提示词</button>
+          </div>
+          <p id="lib-origin"></p>
+          <div class="ct-line">
+            <button type="submit" class="main" id="lib-save">保存</button>
+            <button type="button" class="calm" id="lib-use">带入创作</button>
+            <button type="button" class="calm" id="lib-text">仅用文字</button>
+          </div>
+          <div class="ct-line" id="lib-send">
+            <select id="lib-target" aria-label="目标画布"></select>
+            <button type="button" class="calm" id="lib-place">加入画布</button>
+            <a id="lib-link" hidden>打开画布 →</a>
+          </div>
+        </div>
+      </div>
+    </form>
+    <p role="status" id="lib-status"></p>
+  </div>
+</dialog>

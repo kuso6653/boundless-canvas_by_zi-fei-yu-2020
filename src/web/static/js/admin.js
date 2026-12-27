@@ -41,29 +41,21 @@ async function poll() {
 }
 
 function render() {
-  const lost = misses > 1, gpu = state?.use_gpu !== false, personal = state?.access.personal_enabled;
-  const note = lost ? "连不上服务，正在重试。" : state && gpu && !state.online ? state.offline_reason || "显卡还没准备好。"
-    : state && !gpu && channels && !channels.some((c) => c.enabled) ?
-      (personal ? "显卡和共享接口均未开放，用户仍可使用个人接口。" : "普通用户暂无可用的出片方式，请开放显卡、共享接口或个人接口。")
-    : state ? gpuNote() : "";
+  const personal = state?.access.personal_enabled;
+  const note = misses > 1 ? "连不上服务，正在重试。" : state && channels && !channels.some((c) => c.enabled) ?
+    (personal ? "尚未启用共享视频接口，用户可使用个人接口。" : "请添加共享视频接口并授权，或允许用户自配接口。") : "";
   $("offline").hidden = !note;
   $("offline").textContent = note;
   if (!state) return;
   if (!state.me.admin) return location.replace("/");
   $("me").textContent = state.me.name;
-  for (const [id, value] of [["use-gpu", gpu], ["allow-personal", personal]]) {
-    const toggle = $(id);
-    if (!toggle.dataset.saving) {
-      toggle.checked = value;
-      toggle.disabled = false;
-    }
+  const toggle = $("allow-personal");
+  if (!toggle.dataset.saving) {
+    toggle.checked = personal;
+    toggle.disabled = false;
   }
   $("personal-note").textContent = personal ? "普通用户可在「我的配置」填写自己的地址和密钥，费用由个人承担。" :
-    "普通用户只能使用已授权的显卡和共享接口。已保存的个人配置会保留。";
-  $("mode-note").textContent = gpu ? "选显卡的任务要排队，选接口的直接开始。"
-    : state.gpu ? "显卡正在关闭。关好之前不再接新的显卡任务。"
-    : "创作页只走接口，提交后直接开始，不排队。";
-  drawGpu(poll, say);
+    "普通用户只能使用已授权的共享接口。已保存的个人配置会保留。";
   drawStats();
   drawMembers();
   drawJobs();
@@ -100,7 +92,7 @@ function drawStats() {
   const on = (channels || []).filter((c) => c.enabled).length, online = (members || []).filter((f) => !f.disabled && Date.now() / 1000 - (f.seen || 0) < 75).length;
   const many = state.jobs.length >= 60 && today.length === jobs.length ? "起" : "";
   const bals = (channels || []).map((c) => c.balance).filter((v) => v != null);
-  const rows = [["正在做", count(jobs, "running"), `${count(jobs, "queued")} 条排队`], ["今天做好", count(today, "done") + many, `共提交 ${today.length} 条`],
+  const rows = [["正在做", count(jobs, "running"), "接口直接提交"], ["今天做好", count(today, "done") + many, `共提交 ${today.length} 条`],
     ["今天没做成", count(today, "failed"), ""], ["启用的接口", on, bals.length ? `余额 ${bals[0]}` : `共 ${(channels || []).length} 个`], ["用户在线", online, `共 ${(members || []).length} 人`]];
   repaint($("stats"), rows, () => rows.map(([name, value, more]) => el("div", {}, el("dt", { textContent: name }), el("dd", {}, String(value), el("small", { textContent: more })))));
 }
@@ -149,7 +141,7 @@ function taskRow(j) {
   return el("article", {}, shot,
     el("div", {}, el("p", { className: "words", textContent: j.prompt || "（没有写要求）", title: j.prompt })),
     how, el("div", {}, el("strong", { textContent: j.owner }), el("small", { textContent: day(j.created * 1000) })),
-    el("div", {}, el("span", { className: "sub", textContent: j.channel_name || "显卡" }), el("small", { textContent: `${j.seconds} 秒，${j.out_label || `${j.width}×${j.height}`}` })), acts);
+    el("div", {}, el("span", { className: "sub", textContent: j.channel_name || "历史任务" }), el("small", { textContent: `${j.seconds} 秒，${j.out_label || `${j.width}×${j.height}`}` })), acts);
 }
 
 function drawJobs() {
@@ -209,7 +201,7 @@ function channelRow(c) {
   });
   const got = checks[c.id] || c.checked, line = el("p", { className: "check-line", textContent: got?.detail || "还没测过" });
   if (c.checked) line.title = `${day(c.checked.at * 1000)} 测的`;
-  if (got && "ok" in got) line.dataset.ok = got.ok ? "yes" : "no";
+  if (typeof got?.ok === "boolean") line.dataset.ok = got.ok ? "yes" : "no";
   return el("article", { className: c.enabled ? "" : "off" },
     el("div", {}, el("strong", { textContent: c.name, title: c.name }), el("small", { textContent: new URL(c.base_url).host, title: c.base_url })),
     el("div", {}, el("span", { className: "model", textContent: c.model || "没有填模型" }), el("small", { textContent: `密钥 ${c.api_key}` })),
@@ -222,7 +214,7 @@ function channelRow(c) {
 function drawChannels() {
   repaint($("channel-list"), [channels, checks], () => (channels.length ? [
     el("div", { className: "head" }, ...["名称", "模型", "平时一条", "连接", "启用", ""].map((t) => el("span", { textContent: t }))), ...channels.map(channelRow),
-  ] : [el("div", { className: "empty" }, el("strong", { textContent: "还没有接口" }), "没有显卡也能出片：点「添加接口」，填服务商给的地址和密钥。")]));
+  ] : [el("div", { className: "empty" }, el("strong", { textContent: "还没有接口" }), "点「添加接口」，填服务商给的地址和密钥。")]));
 }
 
 // ---------- 添加和修改 ----------
@@ -236,14 +228,16 @@ function dressSheet() {
   const gateway = f.kind.value === "gateway", list = gateway && found.length > 0;
   $("model-pick").hidden = !list;
   $("model-type").hidden = list;
-  f.model.placeholder = gateway ? "例如 minimax-h3-time" : "可以不填";
+  const native = videoProtocol(f.kind.value);
+  f.model.placeholder = native?.example || (gateway ? "服务商提供的模型 ID" : "可以不填");
+  if (native) $("url-note").textContent = native.note;
   const m = list && found.find((x) => x.id === f.model_pick.value);
   $("model-note").textContent = m ? `能做 ${m.min_s === m.max_s ? m.min_s : `${m.min_s} 到 ${m.max_s}`} 秒，${m.resolutions.join("、")}，${m.refs ? "可以放参考图" : "不能放参考图"}。按对方的价格扣费。` : "";
 }
 
 async function look() {       // 填完地址就去问有哪些模型，不用手打
   const url = f.base_url.value.trim();
-  if (!url || url === looked) return;
+  if (videoProtocol(f.kind.value) || !url || url === looked) return;
   const turn = ++looking, want = f.model.value || (editing && editing.model);
   looked = url;
   $("url-note").textContent = "正在看这个地址有哪些模型…";
@@ -255,7 +249,7 @@ async function look() {       // 填完地址就去问有哪些模型，不用�
   if (turn !== looking) return;
   found = got.models;
   $("url-note").textContent = note;
-  if (got.kind && !(editing && url === editing.base_url)) f.kind.value = got.kind;
+  if (got.models.length && !editing && f.kind.value !== "simple") f.kind.value = "gateway";
   if (want && found.length && !found.some((m) => m.id === want)) found = [{ id: want, label: want, min_s: "?", max_s: "?", resolutions: [], refs: false, gone: true }, ...found];
   f.model_pick.replaceChildren(...found.map((m) => el("option", { value: m.id, textContent: m.gone ? `${m.id}（对方没有这个模型）` : m.label === m.id ? m.id : `${m.label}（${m.id}）` })));
   if (found.length) f.model_pick.value = want || (found.find((m) => m.id === "minimax-h3-time") || found[0]).id;
@@ -271,7 +265,7 @@ function openSheet(c) {
   $("url-note").textContent = "";
   $("sheet-title").textContent = c ? "修改接口" : "添加接口";
   $("key-note").textContent = c ? `现在用的是 ${c.api_key}，留空就不改。换网站时要重新填。` : "";
-  if (c) for (const key of ["base_url", "kind", "model", "name", "auth"]) f[key].value = c[key];
+  if (c) for (const key of ["base_url", "kind", "model", "name", "auth", "price", "currency"]) f[key].value = c[key];
   dressSheet();
   sheet.showModal();
   if (c && c.kind === "gateway") look();
@@ -281,11 +275,20 @@ $("channel-add").addEventListener("click", () => openSheet());
 $("sheet-close").addEventListener("click", () => sheet.close());
 sheet.addEventListener("pointerdown", (e) => { if (e.target === sheet) sheet.close(); });
 f.base_url.addEventListener("change", look);
-f.kind.addEventListener("change", dressSheet);
+f.kind.addEventListener("change", () => {
+  looking++;
+  looked = "";
+  found = [];
+  $("url-note").textContent = "";
+  dressSheet();
+  if (f.kind.value === "gateway") look();
+});
 f.model_pick.addEventListener("change", dressSheet);
 form.addEventListener("submit", async (event) => {
   event.preventDefault();
   const list = !$("model-pick").hidden, body = { base_url: f.base_url.value.trim(), kind: f.kind.value, model: list ? f.model_pick.value : f.model.value.trim(), auth: f.auth.value };
+  body.price = f.price.value.trim();
+  body.currency = f.currency.value;
   body.name = f.name.value.trim() || (list && found.find((m) => m.id === body.model)?.label.slice(0, 40)) || "";
   if (f.api_key.value.trim()) body.api_key = f.api_key.value.trim();
   const wrong = !body.base_url ? [f.base_url, "请填写地址。"] : !editing && !body.api_key ? [f.api_key, "请填写密钥。"] : !body.name ? [f.name, "请起个名字。"] : null;
@@ -306,7 +309,8 @@ form.addEventListener("submit", async (event) => {
 
 // ---------- 其他 ----------
 
-for (const [id, key] of [["use-gpu", "use_gpu"], ["allow-personal", "allow_personal"]]) {
+{
+  const id = "allow-personal", key = "allow_personal";
   $(id).addEventListener("change", async (event) => {
     const toggle = event.target;
     toggle.dataset.saving = "true";
@@ -314,7 +318,6 @@ for (const [id, key] of [["use-gpu", "use_gpu"], ["allow-personal", "allow_perso
     say("");
     try {
       const updated = await send("/api/admin/settings", { [key]: toggle.checked });
-      state.use_gpu = updated.use_gpu;
       state.access.personal_enabled = updated.allow_personal;
     } catch (err) {
       say(err.message);

@@ -38,20 +38,20 @@ def save(c, board, cards, story=(), rev=1, name="画布 1"):
     return c.post(f"/api/boards/{board}", json={"rev": rev, "name": name, "cards": cards, "story": list(story)})
 
 
-def color_clip(path, color, size=(320, 192), frames=24, tone=True):
+def color_clip(path, color, size=(320, 192), frames=24, tone=True, fps=24):
     """一段纯色、带固定音量声音的小视频。"""
     import av
     import numpy as np
 
     with av.open(str(path), "w", format="mp4") as box:
-        v = box.add_stream("libx264", rate=24)
+        v = box.add_stream("libx264", rate=fps)
         v.width, v.height, v.pix_fmt = *size, "yuv420p"
         a = box.add_stream("aac", rate=44100, layout="mono") if tone else None
         for _ in range(frames):
             box.mux(v.encode(av.VideoFrame.from_image(Image.new("RGB", size, color))))
         box.mux(v.encode())
         if a:
-            wave = (0.3 * np.sin(np.arange(int(44100 * frames / 24)) / 20)).astype(np.float32)[None]
+            wave = (0.3 * np.sin(np.arange(int(44100 * frames / fps)) / 20)).astype(np.float32)[None]
             for at in range(0, wave.shape[1], 1024):
                 f = av.AudioFrame.from_ndarray(wave[:, at:at + 1024], format="fltp", layout="mono")
                 f.sample_rate, f.pts = 44100, at
@@ -245,6 +245,21 @@ def test_join_order_size_and_sound(tmp_path):
         wave = np.concatenate([x.to_ndarray()[0] for f in box.decode(audio=0) for x in r.resample(f)])
     loud = [float(np.abs(wave[int(48000 * s):int(48000 * (s + 0.5))]).max()) for s in (0.25, 1.25, 2.25)]
     assert abs(len(wave) / 48000 - 3.5) < 0.05 and loud[0] > 0.2 and loud[1] < 0.02 and loud[2] > 0.2, (len(wave), loud)
+
+
+def test_join_mixed_frame_rates(tmp_path):
+    av = pytest.importorskip("av")
+    paths = [tmp_path / f"{fps}.mp4" for fps in (30, 12, 25)]
+    for path, color, fps in zip(paths, ("red", "lime", "blue"), (30, 12, 25)):
+        color_clip(path, color, frames=fps, fps=fps)
+    b.join_videos(paths, tmp_path / "out.mp4")
+    with av.open(str(tmp_path / "out.mp4")) as box:
+        audio = box.streams.audio[0]
+        assert abs(float(audio.duration * audio.time_base) - 3) < .05
+        frames = [f.to_image() for f in box.decode(video=0)]
+    assert len(frames) == 72
+    for i, color in enumerate(((255, 0, 0), (0, 255, 0), (0, 0, 255))):
+        assert near(frames[24*i], color) and near(frames[24*i+23], color)
 
 
 def test_join_uses_largest_size(tmp_path):

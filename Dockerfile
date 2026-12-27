@@ -2,8 +2,8 @@ FROM python:3.12-slim-bookworm
 
 WORKDIR /opt/boundless-canvas
 
-COPY requirements.txt requirements-colab.txt ./
-RUN pip install --no-cache-dir -r requirements.txt -r requirements-colab.txt
+COPY requirements.txt ./
+RUN pip install --no-cache-dir -r requirements.txt
 
 COPY src ./src
 COPY deploy/gateway_config.example.json ./gateway_config.example.json

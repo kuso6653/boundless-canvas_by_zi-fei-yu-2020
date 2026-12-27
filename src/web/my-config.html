@@ -4,7 +4,7 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <meta name="color-scheme" content="light dark">
-<meta name="description" content="查看可用的出片方式，管理自己的视频接口。">
+<meta name="description" content="设置文字、图片与视频的默认模型。">
 <title>我的配置 - 无界画布</title>
 <link rel="icon" href="/static/icon.svg" type="image/svg+xml">
 <link rel="stylesheet" href="/static/font/font.css">
@@ -24,16 +24,19 @@
 
 <main class="config-page">
   <header class="intro">
-    <div><h1>我的配置</h1><p>选好默认出片方式，创作和画布都会记住。</p></div>
+    <div><h1>我的配置</h1><p>文字、图片和视频可以分别选用不同的服务商。</p></div>
+    <a class="back" href="/usage">我的用量与费用</a>
     <a class="back" href="/">去创作 <svg class="icon" aria-hidden="true"><use href="/static/icons.svg#right"/></svg></a>
   </header>
   <p id="problem" role="alert" hidden></p>
   <div class="columns">
     <section class="routes" aria-labelledby="route-title">
       <header class="preview">
-        <div><h2 id="route-title">默认出片方式</h2><strong id="chosen">正在读取…</strong></div>
+        <div><h2 id="route-title">默认模型</h2><strong id="chosen">正在读取…</strong></div>
         <div class="film" aria-hidden="true"><i></i><i></i><i></i></div>
       </header>
+      <div id="model-picks" hidden></div>
+      <details id="library" hidden><summary id="library-title">管理已保存的模型</summary><div id="library-list"></div></details>
       <div id="resource-list"></div>
       <p id="notice" role="status"></p>
     </section>
@@ -46,7 +49,56 @@
                alt="前往 FastAI 注册（新标签页）。使用谷歌账号注册，赠送 1 元。MiniMax H3 每秒 0.08 元。">
         </picture>
       </a>
-      <header><h2 id="personal-title">我的视频接口</h2><span id="saved">仅本人可用</span></header>
+      <header><h2 id="personal-title">添加模型</h2><button id="new-model" type="button">＋ 新增</button></header>
+      <form id="connection">
+        <fieldset id="model-fields">
+          <div class="pair">
+            <div class="field"><label for="category">用途</label>
+              <select id="category"><option value="text">文字</option><option value="image">图片</option><option value="video">视频</option></select>
+            </div>
+            <div class="field"><label for="protocol">接口协议</label><select id="protocol"></select></div>
+          </div>
+          <div class="field"><label for="nickname">显示名称</label><input id="nickname" maxlength="40" required placeholder="例如 工作室 · 分镜助手"></div>
+          <div class="field" id="reuse-field" hidden><label for="reuse">使用已有连接</label><select id="reuse"></select></div>
+          <div class="field"><label for="endpoint">接口地址</label>
+            <input id="endpoint" type="url" required maxlength="300" placeholder="粘贴服务商提供的接口地址" autocomplete="off" spellcheck="false">
+            <small id="address-note"></small>
+          </div>
+          <div class="field"><label for="secret">API 密钥</label>
+            <input id="secret" type="password" minlength="8" maxlength="500" autocomplete="new-password" placeholder="粘贴服务商提供的密钥">
+            <small id="secret-note">加密保存，仅本人可用。</small>
+          </div>
+          <details><summary>鉴权方式 <span id="scheme-name"></span></summary>
+            <select id="scheme" aria-label="接口鉴权方式"><option value="bearer">Bearer</option><option value="x-api-key">X-API-Key</option><option value="x-goog-api-key">X-Goog-Api-Key</option></select>
+          </details>
+          <div class="field">
+            <div class="model-line"><label for="model-id">模型 ID</label><button type="button" id="catalog">读取模型</button></div>
+            <input id="model-id" required maxlength="180" placeholder="从目录选择或手动填写" list="remote-models" autocomplete="off" spellcheck="false">
+            <datalist id="remote-models"></datalist>
+            <small id="catalog-note" role="status"></small>
+          </div>
+          <div class="model-line"><div class="field"><label for="unit-price" id="price-title">预估单价</label>
+            <input inputmode="decimal" id="unit-price" maxlength="15" placeholder="留空为未知"></div>
+            <div class="field"><label for="currency">币种</label><select id="currency"><option>CNY</option><option>USD</option></select></div></div>
+          <fieldset class="field" id="text-tools" hidden>
+            <legend>看图能力</legend>
+            <label><input type="checkbox" value="vision">支持图片理解和反推提示词</label>
+            <small>请按服务商文档开启。仅在你主动选择看图时发送图片。</small>
+          </fieldset>
+          <fieldset class="field" id="image-tools" hidden>
+            <legend>图片编辑能力</legend>
+            <small>按服务商文档勾选。需要支持 Images Edits 的标准输出尺寸。</small>
+            <label><input type="checkbox" value="inpaint">局部重绘 · 透明蒙版</label>
+            <label><input type="checkbox" value="outpaint">扩图 · 透明蒙版</label>
+            <label><input type="checkbox" value="cutout">自动去背景 · 透明 PNG</label>
+          </fieldset>
+          <p id="model-error" role="alert" hidden></p>
+          <footer><button type="button" class="quiet danger" id="remove-model" hidden>删除模型</button>
+            <button type="submit" class="main" id="save-model">保存并设为默认</button></footer>
+        </fieldset>
+      </form>
+      <details id="legacy" hidden><summary>管理原有 MiniMax 视频接口</summary>
+      <header><h2>我的视频接口</h2><span id="saved">仅本人可用</span></header>
       <p>使用兼容的视频网关，费用从你的服务商账户扣除。</p>
       <form id="config-form">
         <fieldset id="fields" disabled>
@@ -78,9 +130,10 @@
           </footer>
         </fieldset>
       </form>
+      </details>
     </section>
   </div>
-  <aside hidden><strong>接口任务直接提交</strong><p>接口任务不排队，本站不限制同时生成的条数。每日额度和服务商的限制仍适用。</p></aside>
+  <aside hidden><strong>视频接口直接提交</strong><p>视频接口任务不排队，本站不限制同时生成的条数。每日额度和服务商的限制仍适用。</p></aside>
 </main>
 </body>
 </html>

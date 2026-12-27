@@ -1,0 +1,65 @@
+/* 和时间线同一套帧尺。时长带按每镜的秒数分段。 */
+.pr-tools { display:flex; flex:none }
+#sh-heading { min-width:0 }
+#sh-batch { color:var(--ring); background:var(--well); font-weight:600 }
+.menu .sheet { max-height:calc(100dvh - 82px); overflow:auto }
+#production { width:min(890px,94vw); max-height:90dvh; border:0; padding:0; margin:auto; color:var(--ink); background:var(--panel); border-radius:var(--r-l); box-shadow:var(--shade); font:14px/1.55 var(--font) }
+#production[open] { display:flex; flex-direction:column }
+#production::backdrop { background:var(--scrim) }
+#production header,#pr-footer,.pr-line,.pr-summary { display:flex; align-items:center; gap:12px }
+#production header { background:var(--pine); color:var(--on-pine); padding:16px 24px; flex:none }
+#pr-title { font-size:21px; font-weight:650; white-space:nowrap }
+#pr-sub { color:var(--on-pine-soft); overflow:hidden; text-overflow:ellipsis; white-space:nowrap }
+#pr-close { margin-left:auto; font-size:24px; min-width:36px; border-radius:8px; color:inherit }
+#pr-close:hover { background:var(--lift) }
+#pr-content { overflow:auto; min-height:0; overscroll-behavior:contain }
+#pr-content[inert],#pr-footer[inert] { opacity:.72 }
+.pr-layout { background:linear-gradient(to right,var(--paper) 200px,var(--panel) 200px); display:grid; grid-template-columns:200px minmax(0,1fr) }
+.pr-rail { position:sticky; top:0; align-self:start; min-height:min(100%,65dvh); display:flex; flex-direction:column; gap:12px; background:var(--paper); padding:24px 18px }
+.pr-rail>div { display:flex; align-items:center; gap:12px; color:var(--soft); padding:8px 12px; border-radius:10px }
+.pr-rail b,.pr-line b,.pr-meter span,#pr-total { font-variant-numeric:tabular-nums }
+.pr-rail .current { color:var(--on-pine); background:var(--pine); font-weight:600 }
+.pr-rail .current b { color:var(--butter) }
+.pr-rail label { margin-top:20px }
+.pr-rail .quiet { margin-top:auto; align-self:start }
+.pr-page,.pr-block { display:grid; align-content:start; gap:14px; padding:24px; grid-template-columns:minmax(0,1fr); overflow-wrap:anywhere }
+.pr-page>button { justify-self:start }
+#production label { min-width:0; display:grid; gap:6px; font-size:13px; color:var(--soft) }
+#production :is(input:not([type=checkbox]),select,textarea) { background:var(--paper); color:var(--ink); border:1px solid var(--line); border-radius:9px; padding:9px 12px; font:14px/1.55 var(--font); width:100%; min-width:0 }
+#production textarea { resize:vertical }
+#production .pr-rail select { background:var(--panel) }
+#production button { white-space:nowrap; flex:none }
+#production :is(.main,.calm) { min-height:38px; font-size:14px; border-radius:10px; padding:0 15px }
+#production button:disabled { opacity:.55; cursor:default }
+#production :focus-visible { outline:2px solid var(--light); outline-offset:2px }
+.pr-spec { display:grid; gap:12px; grid-template-columns:2fr 1fr 1fr 1.25fr }
+.pr-modes { display:flex; gap:4px; background:var(--paper); border-radius:12px; padding:4px }
+#production .pr-modes button { flex:1; min-height:36px }
+.pr-modes [aria-pressed=true] { color:var(--ring); background:var(--panel); box-shadow:var(--shade-s); font-weight:600 }
+.pr-note { color:var(--soft); font-size:13px; white-space:pre-wrap }
+#production .pr-check { display:flex; gap:8px; align-items:center; color:var(--ink); font-size:14px; cursor:pointer }
+.pr-check input { width:17px; height:17px; accent-color:var(--ring); flex:none }
+.pr-line:has(.pr-check) { flex-wrap:wrap }
+.pr-line .pr-check:first-child { margin-right:auto }
+.pr-line details { flex:1; min-width:0 }
+.pr-line strong { flex:none; color:var(--ring) }
+.pr-line .pr-failed,.pr-line .pr-unknown,#pr-total.over { color:var(--bad) }
+.pr-line b { white-space:nowrap; flex:none; color:var(--ring); font-size:19px }
+#production .pr-line input[type=number] { width:80px; flex:none }
+.pr-block { padding:16px; border-radius:14px; border:1px solid var(--line); gap:10px }
+#production summary { cursor:pointer; color:var(--ring) }
+#production details label { margin-top:10px }
+.pr-summary { background:var(--paper); border-radius:12px; padding:14px; justify-content:space-between }
+.pr-entry { display:grid; gap:5px; border-bottom:1px solid var(--line); padding:2px 0 14px }
+#pr-total { margin-left:auto }
+.pr-meter { display:flex; gap:2px; background:var(--paper); border-radius:8px; overflow:hidden; position:sticky; top:0 }
+.pr-meter span { background:var(--pine); color:var(--on-pine); text-align:center; font-size:12px; padding:6px 0; min-width:0; overflow:hidden; flex-basis:0 }
+.pr-meter span:nth-child(even) { background:var(--ring) }
+.pr-meter span::before { content:""; display:block; height:5px; margin:-6px 0 3px; background:repeating-linear-gradient(90deg,var(--on-pine-soft) 0 1px,transparent 1px 8px) }
+#pr-error { padding:10px 24px; color:var(--bad); background:var(--light-wash) }
+#pr-footer { border-top:1px solid var(--line); padding:16px 24px; justify-content:flex-end; flex-wrap:wrap }
+#pr-footer>:first-child { margin-right:auto }
+@media(max-width:1080px) {
+  #shot-desk .pr-tools button { padding:0 6px; font-size:13px }
+  .pr-page { padding:18px }
+}

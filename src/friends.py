@@ -28,6 +28,18 @@ class User:
     joined: float | None = None
     password: dict | None = field(default=None, repr=False)
     epoch: str = ""
+    shared_text: bool = False
+    shared_image: bool = False
+    text_daily: int | None = None
+    image_daily: int | None = None
+    video_daily: int | None = None
+    count_personal: bool = True
+    budget_cny: int | None = None
+    budget_usd: int | None = None
+
+
+SWITCHES = ("gpu", "shared", "shared_text", "shared_image", "count_personal", "disabled")
+CAPS = ("text_daily", "image_daily", "video_daily", "budget_cny", "budget_usd")
 
 
 def clean_name(raw):
@@ -60,12 +72,16 @@ def credentials(password):
 
 
 def changes(body):
-    if not body or body.keys() - {"gpu", "shared", "daily", "disabled", "password"}:
+    if not body or body.keys() - {*SWITCHES, *CAPS, "daily", "password"}:
         raise Fail(400, "请检查提交的账号设置。")
     result = body.copy()
-    for key in ("gpu", "shared", "disabled"):
+    for key in SWITCHES:
         if key in body and not isinstance(body[key], bool):
             raise Fail(400, "请检查账号状态和权限。")
+    for key in CAPS:
+        value = body.get(key)
+        if value is not None and (type(value) is not int or not 0 <= value <= 100000000):
+            raise Fail(400, "分类额度和预算须为非负整数，留空不限。")
     daily = body.get("daily")
     if daily is not None and (type(daily) is not int or not 1 <= daily <= DAILY_MAX):
         raise Fail(400, f"每天额度应在 1 到 {DAILY_MAX} 之间，留空表示不限。")
@@ -86,7 +102,7 @@ def account(row, base=None):
         key = hashlib.sha256(password["hash"].encode()).digest()
     if base is None:
         base = User(row["name"], key, False, None, False, id=row["id"], joined=row["joined"])
-    fields = {k: row[k] for k in ("disabled", "daily", "gpu", "shared", "epoch") if k in row}
+    fields = {k: row[k] for k in (*SWITCHES, *CAPS, "daily", "epoch") if k in row}
     return replace(base, credential_hash=key, password=password, **fields)
 
 

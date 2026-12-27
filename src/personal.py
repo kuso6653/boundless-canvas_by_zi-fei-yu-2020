@@ -180,8 +180,11 @@ class Settings:
     def update(self, user, **changes):
         with self.lock:
             item = {**self.read(user), **changes, "account": user.credential_hash.hex()}
+            if item.get("default") is not None:
+                item.pop("video_choice_required", None)
             rows = {**self.rows, user.name: item}
-            if not item.get("channel") and item.get("default") is None:
+            if (not item.get("channel") and not item.get("bindings") and not item.get("defaults") and item.get("default") is None
+                    and not item.get("video_choice_required")):
                 rows.pop(user.name)
             encrypted = self.cipher.encrypt(json.dumps(rows).encode()).decode()
             write_json(self.path, {"data": encrypted})
@@ -189,7 +192,15 @@ class Settings:
 
     def for_job(self, job):
         with self.lock:
-            row = self.rows.get(job.owner, {}).get("channel")
+            settings = self.rows.get(job.owner, {})
+            if job.channel == "personal":
+                row = settings.get("channel")
+            else:
+                row = settings.get("bindings", {}).get(job.channel)
+                if row and row["category"] == "video":
+                    row = {**row, "api_key": settings["credentials"][row["credential"]]}
+                else:
+                    return None
             return row if row and row["revision"] == job.personal_revision else None
 
 

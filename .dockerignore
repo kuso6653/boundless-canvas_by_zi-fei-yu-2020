@@ -19,3 +19,6 @@ deploy/*
 **/personal-channels.json
 **/channels.json
 **/colab-token.json
+**/shared-models.json
+**/usage.sqlite3
+**/usage.sqlite3-*

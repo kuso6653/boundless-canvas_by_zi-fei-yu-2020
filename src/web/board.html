@@ -10,7 +10,15 @@
 <link rel="stylesheet" href="/static/css/base.css">
 <link rel="stylesheet" href="/static/css/board.css">
 <script src="/static/js/common.js" defer></script>
+<link rel="stylesheet" href="/static/css/creative-tools.css">
+<script src="/static/js/creative-tools.js" defer></script>
+<link rel="stylesheet" href="/static/css/board-flow.css">
+<script src="/static/js/board-flow.js" defer></script>
+<link rel="stylesheet" href="/static/css/shots.css">
+<script src="/static/js/shots.js" defer></script>
 <script src="/static/js/board.js" defer></script>
+<link rel="stylesheet" href="/static/css/production.css">
+<script src="/static/js/production.js" defer></script>
 </head>
 <body class="desk">
 <header class="bar">
@@ -21,12 +29,18 @@
     <div class="sheet">
       <h2>我的画布</h2>
       <div id="board-list"></div>
-      <button type="button" class="calm" id="board-new">新建一张画布</button>
+      <button type="button" class="calm" id="board-new">新建空白画布</button>
+      <button type="button" class="calm" id="new-idea">从创意新建</button>
+      <button type="button" class="calm" id="new-import">导入剧本新建</button>
       <label for="rename">给这张画布改名</label>
       <input id="rename" maxlength="40" autocomplete="off">
       <button type="button" class="quiet danger" id="board-delete">删掉这张画布</button>
     </div>
   </details>
+  <div class="view-tabs" role="group" aria-label="画布视图">
+    <button type="button" id="free-mode" aria-pressed="true">自由画布</button>
+    <button type="button" id="shot-mode" aria-pressed="false">分镜工作台</button>
+  </div>
   <p id="today"></p>
   <span id="me"></span>
   <button type="button" class="quiet" id="logout">退出</button>
@@ -40,11 +54,13 @@
 
   <div class="start" id="start" hidden>
     <div class="pitch">
-      <h1>放一张图，<br>拍成一段故事</h1>
-      <p>同一张图写上不同的要求，就能分出好几条视频。挑喜欢的接着拍，再放进下面的故事，连成一条。</p>
+      <h1>从一句话，<br>到一段故事</h1>
+      <p>双击空白处添加文本、角色或场景。把右侧圆点拖到生图节点，再从图片生成视频。</p>
       <div class="picks">
-        <button type="button" class="main" id="start-add">选图片</button>
-        <button type="button" class="calm" id="start-works">从做过的作品里挑</button>
+        <button type="button" class="main" id="flow-start">添加节点</button>
+        <button type="button" class="calm" id="start-add">选图片</button>
+        <button type="button" class="calm" id="start-works">加作品</button>
+        <button type="button" class="calm" id="start-script">剧本拆镜</button>
       </div>
       <p class="hint">也可以把图直接拖进来，或者复制后按 Ctrl+V。</p>
     </div>
@@ -61,7 +77,10 @@
 
   <div class="rail">
     <div class="adders" id="adders" role="toolbar" aria-label="往画布里加东西">
-      <button type="button" class="first" id="add" title="也可以拖进来，或按 Ctrl+V 粘贴"><svg class="icon" aria-hidden="true"><use href="/static/icons.svg#image"/></svg>加图片</button>
+      <button type="button" class="first" id="flow-new">＋ 节点</button>
+      <button type="button" id="flow-project">项目设置</button>
+      <button type="button" id="add" title="也可以拖进来，或按 Ctrl+V 粘贴"><svg class="icon" aria-hidden="true"><use href="/static/icons.svg#image"/></svg>加图片</button>
+      <button type="button" id="open-library" title="角色、场景和素材">素材库</button>
       <button type="button" id="open-works" aria-expanded="false" aria-controls="works" title="把做过的视频放进画布"><svg class="icon" aria-hidden="true"><use href="/static/icons.svg#works"/></svg>加作品</button>
     </div>
     <div class="tools" id="tools" role="toolbar" aria-label="整理和查看">
@@ -78,6 +97,9 @@
         <div class="sheet">
           <h2>操作和快捷键</h2>
           <dl>
+            <div><dt>添加节点</dt><dd>双击空白处</dd></div>
+            <div><dt>连接输入</dt><dd>从右侧圆点拖到目标节点</dd></div>
+            <div><dt>复制选中节点</dt><dd>Ctrl+D</dd></div>
             <div><dt>移动画布</dt><dd>拖空白处，或按住<kbd>空格</kbd>拖</dd></div>
             <div><dt>放大缩小</dt><dd>滚轮</dd></div>
             <div><dt>框选几张</dt><dd>按住<kbd>Shift</kbd>在空白处拖</dd></div>
@@ -111,16 +133,64 @@
 
 <section class="story" id="story" aria-label="故事">
   <div class="story-head">
-    <h2>故事</h2>
+    <h2>自由故事条</h2>
     <p id="story-note"></p>
   </div>
   <ol class="reel" id="reel"></ol>
   <div class="story-end">
     <div class="acts" id="story-acts"></div>
-    <p class="made">视频由 AI 生成。显卡出片用 MiniMax H3，接口出片用所选模型</p>
+    <p class="made">视频由 AI 生成。视频生成由你选择的接口提供</p>
   </div>
 </section>
 
+<section id="shot-desk" aria-label="分镜工作台" hidden>
+  <aside class="shot-list">
+    <header class="sh-line"><h2>分镜 <small id="sh-count"></small></h2><button type="button" class="main" id="sh-add">＋ 新增</button></header>
+    <div id="sh-rows"></div>
+    <div class="sh-line sh-tools">
+      <button type="button" id="sh-up" title="上移">↑</button><button type="button" id="sh-down" title="下移">↓</button>
+      <button type="button" id="sh-copy">复制</button><button type="button" id="sh-remove">删除</button>
+      <button id="sh-undo" type="button">撤销</button>
+    </div>
+  </aside>
+  <section id="sh-center">
+    <header class="sh-line">
+      <strong id="sh-heading">镜头预览</strong>
+      <div class="pr-tools">
+        <button type="button" class="quiet" id="sh-script">剧本拆镜</button>
+        <button type="button" class="quiet" id="sh-batch">批量生成</button>
+        <button type="button" class="quiet" id="sh-project">项目设置</button>
+      </div>
+    </header>
+    <div id="sh-visual"></div>
+    <p id="sh-warning" hidden></p>
+    <div id="sh-actions" class="sh-line">
+      <button type="button" class="calm" id="sh-pick">选择画布素材</button>
+      <button type="button" class="calm" id="sh-upload">上传首帧</button>
+      <button type="button" class="calm" id="sh-tail">取上一镜尾帧</button>
+      <button type="button" class="calm" id="sh-time">取指定帧</button>
+      <input type="file" id="sh-file" accept="image/jpeg,image/png,image/webp" hidden>
+    </div>
+    <div id="sh-versions"></div>
+  </section>
+  <aside id="sh-detail">
+    <header class="sh-line"><h2>镜头设定</h2><span id="sh-saved" role="status"></span></header>
+    <div id="sh-fields"></div>
+    <div class="sh-line sh-submit">
+      <button class="calm" id="sh-image" type="button">预览生图</button>
+      <button class="main" id="sh-video" type="button">预览生视频</button>
+    </div>
+  </aside>
+  <footer class="sh-timeline">
+    <div><h2>分镜时间线</h2><p id="sh-duration"></p></div>
+    <div id="sh-reel"></div>
+    <div id="sh-export"></div>
+  </footer>
+</section>
+<dialog id="sh-dialog" class="ct" aria-labelledby="sh-title">
+  <header><h2 id="sh-title">分镜</h2><button type="button" class="ct-close" id="sh-close" aria-label="关闭分镜面板">×</button></header>
+  <div class="ct-body"><div id="sh-body"></div><p id="sh-error" role="status" hidden></p></div>
+</dialog>
 <dialog class="viewer" id="viewer" aria-labelledby="viewer-title">
   <div class="viewer-grid" id="viewer-grid"></div>
   <div class="viewer-bar" id="viewer-bar"></div>
@@ -135,5 +205,16 @@
   <div><a class="main" href="/">去创作页</a>　<a href="/my-config">我的配置</a></div>
 </section>
 <noscript><p class="notice">这个页面需要打开 JavaScript 才能用。</p></noscript>
+<dialog id="flow-dialog" class="ct" aria-labelledby="flow-title">
+  <header><h2 id="flow-title">添加节点</h2><button type="button" id="flow-close" aria-label="关闭面板" class="ct-close">×</button></header>
+  <div class="ct-body"><div id="flow-body"></div><p role="status" id="flow-error" hidden></p></div>
+</dialog>
+<!-- creative-tools -->
+<dialog id="production" aria-labelledby="pr-title">
+  <header><h2 id="pr-title"></h2><span id="pr-sub"></span><button type="button" id="pr-close" aria-label="关闭">×</button></header>
+  <div id="pr-content"></div>
+  <p id="pr-error" role="alert" hidden></p>
+  <footer id="pr-footer"></footer>
+</dialog>
 </body>
 </html>

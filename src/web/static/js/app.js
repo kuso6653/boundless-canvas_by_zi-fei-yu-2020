@@ -66,6 +66,7 @@ async function poll({ page = state?.gallery.page || 1, focus = opened || wanted,
       }
     }
     if (request !== requestId) return;
+    if (state && next.me.name !== state.me.name) return location.reload();
     state = next;
     stateAt = performance.now();
     misses = 0;
@@ -151,7 +152,7 @@ function drawCrop() {
 
 // ---------- 参考图 ----------
 
-const refMax = () => state?.limits.refs || 8;
+const refMax = () => videoRefLimit();
 
 async function addRefs(files) {
   say("");
@@ -201,6 +202,25 @@ function drawRefs() {
   drawEstimate();
 }
 
+function drawAssistant() {
+  $("polish").hidden = $("image-polish").hidden = !Creative.available();
+  $("illustrate").hidden = !state.models?.models.some((m) => m.category === "image");
+}
+$("polish").onclick = () => Creative.open($("prompt"), { source: picked });
+$("illustrate").onclick = () => Creative.open($("prompt"), { image: true });
+$("open-library").onclick = () => Materials.open({ use: async (ids, text) => {
+  const prompt = [$("prompt").value, text].filter(Boolean).join("\n");
+  if (prompt.length > 5000) throw new Error("合并后的提示词超过 5000 字，请先精简原稿。");
+  if (ids.length + refs.length > refMax()) throw new Error("参考图过多，请先移除部分图片。");
+  const files = await Promise.all(ids.map(async (id) => {
+    const response = await fetch("/api/assets/" + id + "?full=1");
+    if (!response.ok) throw new Error("无法读取参考图。");
+    return response.blob();
+  }));
+  if (files.length) await addRefs(files);
+  if (text) put(prompt);
+} });
+
 // ---------- 写要求 ----------
 
 function put(text) {        // 走输入法那条路，填错了可以 Ctrl+Z 找回原来写的
@@ -240,11 +260,11 @@ function drawEngines() {
   if (!box) return;
   syncEngine();
   const list = channelList();
-  const choice = state.use_gpu ? list.length || engine === null : list.length > 1 || (engine === null && list.length);
+  const choice = list.length > 1 || (engine === null && list.length);
   box.hidden = !choice;
   if (!choice) return;
   const field = $("engines");
-  const key = state.use_gpu + list.map((c) => `${c.id}:${c.name}`).join();
+  const key = list.map((c) => `${c.id}:${c.name}`).join();
   if (field.dataset.ids !== key) {
     field.dataset.ids = key;
     field.replaceChildren(el("legend", { className: "sr", textContent: "用哪边生成" }), ...engineOptions(() => { drawEstimate(); drawCrop(); }));
@@ -255,12 +275,17 @@ function drawEngines() {
 function drawEstimate() {
   if (!state) return;
   drawEngines();
+  $("ref-add").disabled = refs.length >= refMax();
+  $("ref-add").hidden = !refMax();
+  $("ref-note").hidden = !refs.length && refMax() > 0;
+  if (!refMax()) $("ref-note").textContent = refs.length ? "此协议仅支持首帧，请移除额外参考图。" : "当前接口仅使用首帧。";
+  else if (refs.length) $("ref-note").textContent = refs.length + "/" + refMax() + " 张。要求里可用「参考图1」指定图片。";
   routeNotice($("offline"), misses > 1);
   const ratio = picked ? picked.ratio : 16 / 9;
   drawOptions($("lengths"), $("sizes"), drawEstimate);
   drawModes(ratio, refs.length, 1, useTier, eased && !chosen, misses > 1);
   if (!busy) {
-    $("submit").disabled = misses > 1 || !canSubmit();
+    $("submit").disabled = misses > 1 || !canSubmit() || refs.length > refMax();
     $("submit").textContent = goText();
   }
   if (!validEngine(engine)) {
@@ -593,7 +618,11 @@ function drawView(wait = false) {
   $("next").disabled = start + i === total - 1;
   // 只有换了作品或状态变了才重建，否则正在播放的视频会被打断
   const key = `${job.id} ${job.status} ${job.video}`;
-  if ($("mat").dataset.key === key) return;
+  if ($("mat").dataset.key === key) {
+    const star = $("video-favorite");
+    if (star && !star.disabled) star.textContent = job.favorite ? "★ 已收藏" : "☆ 收藏";
+    return;
+  }
   $("mat").dataset.key = key;
   buildView(job, wait);
   const from = Math.max(0, Math.min(i - 2, all.length - 6));
@@ -629,6 +658,21 @@ function buildView(job, wait) {
   if (job.refs) facts.splice(2, 0, ["参考图", el("span", { className: "used" }, ...Array.from({ length: job.refs }, (_, i) =>
     el("img", { src: media(job, `ref/${i + 1}`), alt: `参考图${i + 1}`, title: `参考图${i + 1}` })))]);
   const acts = el("div", { className: "acts" });
+  if (playable && job.mine) {
+    const star = el("button", { id: "video-favorite", type: "button", className: "quiet", textContent: job.favorite ? "★ 已收藏" : "☆ 收藏" });
+    star.onclick = async () => {
+      star.disabled = true;
+      try {
+        const current = state.jobs.find((j) => j.id === job.id) || job;
+        const item = await send("/api/library/save", { kind: "video", id: current.id, rev: current.meta_rev, favorite: !current.favorite });
+        current.favorite = item.favorite;
+        current.meta_rev = item.rev;
+        star.textContent = item.favorite ? "★ 已收藏" : "☆ 收藏";
+      } catch (e) { oops.textContent = e.message; }
+      finally { star.disabled = false; }
+    };
+    acts.append(star);
+  }
   if (playable) acts.append(el("a", { className: "main", href: media(job, "video") + "?download=1", download: job.filename }, icon("down"), "下载视频"));
   acts.append(button(failed ? "重试" : "再来一条", () => again(job), { main: failed, name: "again", oops, ask: failed ? "" : "确定再做一条？" }),
     button("改一改", () => revise(job), { name: "edit", oops }), button("删除", () => erase(job), { name: "bin", oops, ask: "删了找不回来，确定删除？" }));
@@ -688,14 +732,15 @@ function showCompleted() {
   for (const id of doing || []) {
     if (!state.jobs.some((j) => j.id === id)) submitted.delete(id);
   }
-  if (preview && !opened && !document.querySelector("dialog[open]")) look(preview, true);
+  if (preview && !$("video-desk").hidden && !opened && !document.querySelector("dialog[open]")) look(preview, true);
 }
 
 function render(wait = false) {
   if (!state) return routeNotice($("offline"), misses > 1);
   syncEngine();
   $("me").textContent = state.me.name;
-  drawGpu(poll, say);
+  drawAssistant();
+  Pictures.sync();
   const { used, limit } = state.today;
   $("today").textContent = limit === null ? `今天做了 ${used} 条` : `今天还能做 ${Math.max(0, limit - used)} 条`;
   tally($("prompt"), $("tally"));
@@ -740,7 +785,8 @@ $("composer").addEventListener("submit", async (event) => {
   if (!prompt) { say("请写一句想让它怎么动。"); return $("prompt").focus(); }
   if (!tally($("prompt"), $("tally"))) return $("prompt").focus();
   const form = new FormData();
-  if (picked.from) form.append("from_job", picked.from);
+  if (picked.asset) form.append("from_asset", picked.asset);
+  else if (picked.from) form.append("from_job", picked.from);
   else form.append("image", picked.file, "image");
   form.append("prompt", prompt);
   form.append("tier", tier);
@@ -813,9 +859,9 @@ async function take(files, to = "photo") {
   if (await choose(files[0]) && files.length > 1) await addRefs(files.slice(1));
 }
 addEventListener("dragenter", (e) => {
-  if (!dragging(e)) return;
-  $("dropzone").classList.toggle("two", !!picked);
-  $("dropzone").firstElementChild.textContent = picked ? "放这边换掉第一张" : "松开就用这张图";
+  if (!dragging(e) || $("editor").open || $("picture-view").open) return;
+  $("dropzone").classList.toggle("two", !!picked && !$("video-desk").hidden);
+  $("dropzone").firstElementChild.textContent = $("video-desk").hidden ? "松开添加到图片参考" : picked ? "放这边换掉第一张" : "松开就用这张图";
   hover(depth + 1);
 });
 addEventListener("dragleave", (e) => { if (dragging(e)) hover(depth - 1); });
@@ -828,24 +874,27 @@ addEventListener("drop", (e) => {
   if (!dragging(e)) return;
   e.preventDefault();
   hover(0);
+  if (document.querySelector(".ct[open]")) return;
+  if ($("video-desk").hidden) return Pictures.upload([...e.dataTransfer.files]);
   if (e.dataTransfer.files.length) take([...e.dataTransfer.files], side(e));
 });
 addEventListener("paste", (e) => {
   const files = [...(e.clipboardData?.files || [])].filter((f) => f.type.startsWith("image/"));
-  if (!files.length) return;
+  if (!files.length || document.querySelector(".ct[open]")) return;
   e.preventDefault();
+  if ($("video-desk").hidden) return Pictures.upload(files);
   take(files, document.activeElement?.closest("#refs") ? "refs" : "photo");
 });
 
 addEventListener("keydown", (e) => {
   const viewing = $("view").open;
-  if (!viewing && document.querySelector("dialog[open]")) return;     // 别的面板开着
+  if (document.querySelector("dialog[open]:not(#view)")) return;     // 别的面板开着
   if ((e.ctrlKey || e.metaKey) && e.key === "Enter") {
     if (viewing) return;
     e.preventDefault();
-    return $("composer").requestSubmit();
+    return $($("video-desk").hidden ? "picture-form" : "composer").requestSubmit();
   }
-  if (e.ctrlKey || e.metaKey || e.altKey || !state) return;
+  if (e.ctrlKey || e.metaKey || e.altKey || !state || $("video-desk").hidden) return;
   const at = document.activeElement;
   const by = { ArrowLeft: -1, ArrowRight: 1 }[e.key];
   if (viewing) {

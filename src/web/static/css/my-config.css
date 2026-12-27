@@ -92,3 +92,42 @@ aside strong { color: var(--ink); white-space: nowrap; }
   .personal { --pad-y: 20px; --pad-x: 16px; padding-bottom: 16px; }
   .film i { width: 42px; }
 }
+
+#model-picks { padding: 18px 24px 14px; border-bottom: 1px solid var(--line); }
+.model-pick { display: grid; grid-template-columns: auto minmax(0, 1fr) auto; align-items: center; gap: 12px; padding: 7px 0; }
+.model-pick strong { font-size: 15px; }
+.model-pick select { text-overflow: ellipsis; }
+.model-pick button, #new-model, #catalog, #scheme-name { color: var(--ring); font-weight: 600; font-size: 14px; }
+.model-pick button, #catalog { min-height: 32px; }
+#new-model { padding: 7px 12px; border-radius: var(--r-s); background: var(--well); }
+#scheme-name { margin-left: 8px; }
+.pair { display: grid; grid-template-columns: minmax(0, 2fr) minmax(0, 3fr); gap: 12px; }
+#connection .field { margin-top: 14px; }
+#connection .field:has(#model-id) { margin-top: 8px; }
+#connection footer { display: flex; justify-content: space-between; }
+#connection .main { margin-left: auto; }
+#legacy { padding-top: 16px; border-top: 1px solid var(--line); }
+#legacy header { margin: 18px 0; }
+#model-error { margin-top: 12px; color: var(--bad); font-size: var(--t-s); }
+@media (max-width: 475px) {
+  #model-picks { padding: 10px 18px; }
+  .model-pick { gap: 8px; }
+  .model-pick select { font-size: 16px; }
+}
+
+#library { padding: 0 24px 14px; border-bottom: 1px solid var(--line); }
+#library summary { color: var(--ring); }
+.saved-model { display: flex; justify-content: space-between; align-items: center; gap: 12px; padding-top: 12px; font-size: var(--t-s); }
+.saved-model span { min-width: 0; overflow-wrap: anywhere; }
+.saved-model small { display: block; margin-top: 3px; color: var(--soft); }
+.saved-model button { flex: none; color: var(--ring); font-weight: 600; min-height: 36px; }
+
+:is(#image-tools, #text-tools) label { display: flex; gap: 8px; align-items: center; font-weight: 500; }
+:is(#image-tools, #text-tools) input { width: 18px; height: 18px; accent-color: var(--ring); }
+:is(#image-tools, #text-tools) legend { margin-bottom: 6px; font-weight: 600; }
+
+@media(max-width:600px) {
+  .intro { flex-wrap:wrap }
+  .intro>div { width:100%; flex:none }
+  .intro .back { display:flex }
+}

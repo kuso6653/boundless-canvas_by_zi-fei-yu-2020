@@ -1,4 +1,4 @@
-"""本机试用：模拟后端，不需要显卡。密码首次运行时随机生成，写在 work/local/config.json。同时开几份时用 H3_DEV_HOME 换目录、PORT 换端口。"""
+"""本机预览。首次运行生成随机登录密码，视频调用使用页面中明确配置的接口。"""
 import json
 import os
 import secrets
@@ -19,7 +19,5 @@ if not config.exists():
     config.write_text(json.dumps({"users": users}, ensure_ascii=False, indent=2), encoding="utf-8")
 port = int(os.environ.get("PORT", 18017))
 print(f"打开 http://127.0.0.1:{port} ，用户名和密码见 {config}")
-gateway.serve(gateway.Settings(config=config, data=home / "data", backup=home / "backup", backend="mock",
-                               mock_speed=float(os.environ.get("H3_MOCK_SPEED", 10)), port=port, insecure_cookie=True,
-                               idle_minutes=float(os.environ.get("H3_IDLE_MINUTES", 10)),
-                               manual_gpu=os.environ.get("H3_MANUAL_GPU", "1") == "1"))
+gateway.serve(gateway.Settings(config=config, data=home / "data", backup=home / "backup",
+                               port=port, insecure_cookie=True))

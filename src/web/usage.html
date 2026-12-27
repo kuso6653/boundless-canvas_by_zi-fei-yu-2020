@@ -1,0 +1,81 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="color-scheme" content="light dark">
+<title>用量与费用 - 无界画布</title>
+<link rel="icon" href="/static/icon.svg" type="image/svg+xml">
+<link rel="stylesheet" href="/static/font/font.css">
+<link rel="stylesheet" href="/static/css/base.css">
+<link rel="stylesheet" href="/static/css/usage.css">
+<script src="/static/js/common.js" defer></script>
+<script src="/static/js/usage.js" defer></script>
+</head>
+<body>
+<header class="bar">
+  <a class="brand" href="/"><img src="/static/icon.svg" alt="">无界画布</a>
+  <nav class="tabs"><a href="/">创作</a><a href="/board">画布</a><a href="/my-config">我的配置</a><a href="/admin" data-admin hidden>管理</a></nav>
+  <span id="me"></span><button class="quiet" id="logout">退出</button>
+</header>
+<main>
+  <div class="row"><h1 id="heading">我的用量与费用</h1><a class="calm" id="back" href="/my-config">返回配置</a></div>
+  <p id="problem" class="problem" hidden role="alert"></p>
+  <section id="connections" hidden>
+    <header class="row"><div><h2>共享模型</h2><p>在用户管理中分别授权文字、图片和视频。视频接口在管理概览中配置。</p></div>
+      <button id="create" class="main">＋ 添加模型</button></header>
+    <div id="shared-list"></div>
+    <footer class="row"><a href="/admin/users">用户授权与额度 →</a><a href="/admin#channel-title">视频接口 →</a></footer>
+  </section>
+  <section id="ledger">
+    <header class="row"><div><h2>用量明细</h2><p>按北京时间统计。预估按配置单价计算，已核实金额由付款方对照账单填写。</p></div><button class="calm" id="reload">刷新</button></header>
+    <p id="limits" hidden></p>
+    <form id="filters">
+      <input name="day" type="date" aria-label="日期">
+      <input name="owner" placeholder="完整用户名" aria-label="用户名" hidden>
+      <input name="model" placeholder="搜索模型 ID" aria-label="模型">
+      <select name="category" aria-label="用途"><option value="">全部用途</option></select>
+      <select name="payer" aria-label="付款来源"><option value="">全部来源</option></select>
+      <select name="status" aria-label="任务状态"><option value="">全部状态</option></select>
+      <button type="submit" class="calm">查询</button>
+    </form>
+    <div id="totals" aria-live="polite"></div>
+    <div id="entries"></div>
+    <footer class="row"><span id="count"></span><div class="row"><button id="prev" class="quiet">上一页</button><span id="page"></span><button id="next" class="quiet">下一页</button></div></footer>
+  </section>
+</main>
+<dialog id="editor" aria-labelledby="title">
+<form id="binding" autocomplete="off">
+  <header class="row"><h2 id="title">添加共享模型</h2><button type="button" class="quiet close" aria-label="关闭">×</button></header>
+  <div class="pair">
+    <label>用途<select name="category"><option value="text">文字</option><option value="image">图片</option></select></label>
+    <label>显示名称<input name="name" maxlength="40" placeholder="例如，分镜助手" required></label>
+    <label>接口协议<select name="protocol"></select></label>
+    <label>鉴权<select name="auth"><option value="bearer">Bearer</option><option value="x-api-key">X-API-Key</option><option value="x-goog-api-key">X-Goog-Api-Key</option></select></label>
+  </div>
+  <label>接口地址<input type="url" name="base_url" required maxlength="300" placeholder="粘贴服务商提供的接口地址"></label>
+  <label>API Key<input type="password" name="api_key" autocomplete="new-password" maxlength="500"></label>
+  <div class="row"><label>模型 ID<input name="model" required list="catalog" placeholder="手填或读取模型目录" maxlength="180"></label>
+    <button type="button" id="discover" class="calm">读取模型</button></div>
+  <datalist id="catalog"></datalist>
+  <p id="hint"></p>
+  <div class="row" id="tools"></div>
+  <div class="pair"><label><span id="unit">预估单价</span><input inputmode="decimal" name="price" maxlength="15" placeholder="留空为未知"></label>
+    <label>币种<select name="currency"><option>CNY</option><option>USD</option></select></label></div>
+  <p class="problem" role="alert" hidden></p>
+  <footer class="row"><p>密钥加密保存，仅授权用户可调用。新增后设为该类共享默认模型。</p><button class="main" type="submit">保存模型</button></footer>
+</form>
+</dialog>
+<dialog id="audit" aria-labelledby="audit-title">
+  <form id="verify">
+    <header class="row"><h2 id="audit-title">核实费用</h2><button type="button" class="quiet close" aria-label="关闭">×</button></header>
+    <p id="audit-info"></p>
+    <label>核对结果<select name="result"><option value="done">已受理</option><option value="failed">确认未受理，释放额度</option></select></label>
+    <label><span id="actual-title"></span><input name="actual" inputmode="decimal" required placeholder="按服务商账单填写"></label>
+    <p>仅登记费用，不发起支付。请核对订单与金额，确认后不可重复登记。</p>
+    <p class="problem" role="alert" hidden></p>
+    <footer class="row"><button type="button" class="calm close">取消</button><button class="main" type="submit">确认登记</button></footer>
+  </form>
+</dialog>
+</body>
+</html>
