@@ -26,19 +26,41 @@
    docker inspect --format '{{range .Mounts}}{{println .Destination .Name .Source}}{{end}}' "$(docker compose ps -q h3-video)"
    ```
 
-2. 在旁边克隆新仓库，将原来的 `.env`、`config.json` 复制到新目录，保留文件权限。若有反向代理或自定义配置，把覆盖文件中的服务名改为 `boundless-canvas`，保留原端口绑定。把下面的卷配置合并到新目录的 `docker-compose.override.yml` 顶层，示例中的 `h3-video_h3data` 换成查到的实际卷名。
+2. 在旁边克隆新仓库，将原来的 `.env`、`config.json` 复制到新目录，保留文件权限。仅在新目录的 `.env` 中更新容器路径，保留其余配置。若有反向代理，把覆盖文件中的服务名改为 `boundless-canvas`，保留原端口绑定。
 
-   ```yaml
-   volumes:
-     h3data:
-       external: true
-       name: h3-video_h3data
+   ```dotenv
+   H3_CONFIG=/etc/boundless-canvas/config.json
+   H3_DATA=/var/lib/boundless-canvas
+   H3_COLAB_TOKEN=/var/lib/boundless-canvas/colab-token.json
    ```
 
-3. 在新目录运行 `docker compose config --quiet` 和 `docker compose pull`。检查卷名、配置文件路径及端口后，在旧目录执行 `docker compose stop h3-video`，备份整个卷和配置文件。两个服务不要同时写入同一个卷。
-4. 在新目录运行 `docker compose up -d --no-build --wait`。检查 `/health`，登录核对作品、画布和接口。若要回退，先在新目录执行 `docker compose stop`，再回旧目录执行 `docker compose start h3-video`。
+3. 在新目录运行以下命令。默认目录名下的新卷是 `boundless-canvas_data`。如果设置了 Compose 项目名，请通过 `docker compose config --volumes` 和 `docker volume ls` 核对实际卷名。
 
-Docker 镜像保留 `H3_*` 环境变量以及容器内的 `/etc/h3-video`、`/var/lib/h3-video` 路径，以便直接使用原配置。已有 systemd 部署也可沿用原来的用户、目录和服务名。
+   ```bash
+   docker compose config --quiet
+   docker compose pull
+   docker compose create --no-build
+   ```
+
+4. 在旧目录执行 `docker compose stop h3-video`，备份整个旧卷和配置文件。下例适用于 Linux 本机 Docker 命名卷，将卷名替换为第一步确认的实际名称。先确认新卷为空，再从只读旧卷复制，最后逐文件比对。任何一步报错都应先停止升级。
+
+   ```bash
+   set -e
+   old=h3-video_h3data
+   new=boundless-canvas_data
+   docker volume inspect "$old" "$new" >/dev/null
+   docker run --rm --network none \
+     --mount "type=volume,src=$old,dst=/old,readonly" \
+     --mount "type=volume,src=$new,dst=/new" \
+     ghcr.io/zi-fei-yu-2020/boundless-canvas:0.1.0 \
+     sh -ec 'test -f /old/secret.key && test -z "$(ls -A /new)" || exit 1
+             cp -a /old/. /new/
+             diff -qr /old /new'
+   ```
+
+5. 在新目录运行 `docker compose up -d --no-build --wait`。检查 `/health`，登录核对作品、画布和接口。为便于回退，保留已停止的旧服务和旧卷。若要回退，先停止新服务并备份新卷，再回旧目录执行 `docker compose start h3-video`。切换后写入新卷的数据不会自动同步到旧卷。
+
+已有 systemd 部署可沿用原来的用户、目录和服务名。环境变量仍使用 `H3_*` 前缀。
 
 ## Docker Compose
 
@@ -60,7 +82,7 @@ Docker 镜像保留 `H3_*` 环境变量以及容器内的 `/etc/h3-video`、`/va
    docker compose up -d --no-build
    ```
 
-   打开 http://127.0.0.1:18117 。数据在名为 `h3data` 的卷里，共享接口保存在 `channels.json`。个人接口和默认选择加密保存在 `personal-channels.json`，自动生成的加密密钥在 `personal.key`。迁移时请完整保留数据卷，限制访问权限，能读取这两个文件的人可以解密配置。重置用户密码后，用户需要重新设置个人接口和默认选择。要固定某一版时，在 `.env` 中加入 `CANVAS_VERSION=0.1.0`，版本号不带 `v`。
+   打开 http://127.0.0.1:18117 。默认项目的数据在 `boundless-canvas_data` 卷里，共享接口保存在 `channels.json`。个人接口和默认选择加密保存在 `personal-channels.json`，自动生成的加密密钥在 `personal.key`。迁移时请完整保留数据卷，限制访问权限，能读取这两个文件的人可以解密配置。重置用户密码后，用户需要重新设置个人接口和默认选择。要固定某一版时，在 `.env` 中加入 `CANVAS_VERSION=0.1.0`，版本号不带 `v`。
 
 3. 要用 Colab 时，把 `.env` 的 `H3_BACKEND` 改成 `colab`，再进容器做一次授权（只要一次）：
 

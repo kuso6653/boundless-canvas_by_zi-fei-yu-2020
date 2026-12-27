@@ -8,9 +8,9 @@ services:
     env_file:
       - .env
     volumes:
-      - h3data:/var/lib/h3-video
-      - ./config.json:/etc/h3-video/config.json:ro
+      - data:/var/lib/boundless-canvas
+      - ./config.json:/etc/boundless-canvas/config.json:ro
     restart: unless-stopped
 
 volumes:
-  h3data:
+  data:

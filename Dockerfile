@@ -10,8 +10,8 @@ COPY deploy/gateway_config.example.json ./gateway_config.example.json
 
 ENV PYTHONUNBUFFERED=1 \
     PYTHONDONTWRITEBYTECODE=1 \
-    H3_CONFIG=/etc/h3-video/config.json \
-    H3_DATA=/var/lib/h3-video \
+    H3_CONFIG=/etc/boundless-canvas/config.json \
+    H3_DATA=/var/lib/boundless-canvas \
     H3_HOST=0.0.0.0 \
     H3_PORT=18117
 

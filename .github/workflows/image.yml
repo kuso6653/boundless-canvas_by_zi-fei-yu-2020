@@ -97,7 +97,7 @@ jobs:
               git log --no-merges --format='- %s (%h)' "${previous:+$previous..}$tag"
               echo
               if [[ "$tag" == v0.1.0 ]]; then
-                echo "旧版升级请先阅读[数据卷迁移说明]($GITHUB_SERVER_URL/$GITHUB_REPOSITORY/blob/$tag/deploy/README.md#从旧版升级)，确认新服务沿用原来的数据卷。"
+                echo "旧版升级请先阅读[数据卷迁移说明]($GITHUB_SERVER_URL/$GITHUB_REPOSITORY/blob/$tag/deploy/README.md#从旧版升级)，将原有数据复制到新卷后再启动。"
                 echo
               fi
               echo '## 拉取此版本'
