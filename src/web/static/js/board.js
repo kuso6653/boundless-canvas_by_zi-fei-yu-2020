@@ -160,10 +160,6 @@ async function poll() {
 // ---------- 视野 ----------
 
 function applyView() {
-  paintView();
-  placeDock();
-}
-function paintView() {
   const gap = 28 * view.k * (view.k < 0.3 ? 4 : view.k < 0.6 ? 2 : 1);
   $("space").style.backgroundSize = `${gap}px ${gap}px`;
   $("space").style.backgroundPosition = `${view.x}px ${view.y}px`;
@@ -171,6 +167,7 @@ function paintView() {
   $("world").classList.toggle("far", view.k < 0.62);      // 太小就看不清，干脆不显示
   $("world").style.setProperty("--steady", Math.min(3.2, Math.max(1, 1 / view.k)));     // 标签不跟着缩小
   $("zoom").textContent = `${Math.round(view.k * 100)}%`;
+  placeDock();
 }
 function toWorld(px, py) {
   const r = $("space").getBoundingClientRect();
@@ -439,49 +436,24 @@ function drawDock() {
 function placeDock() {
   const dock = $("dock");
   if (dock.hidden) return;
-  const cards = chosenCards(), o = room();
   const write = dock.classList.contains("write");
-  dock.style.maxHeight = write ? `${Math.floor(o.b - o.t)}px` : "";      // 窗口太矮就在面板里滚，不让下面的按钮被故事条盖住
-  const b = bounds(cards), w = dock.offsetWidth, h = dock.offsetHeight;
-  // 一排按钮固定在工具那一行的中间，免得盖住旁边的版本，放不下才往下挪一行；写要求的面板才跟着图片走
+  const w = dock.offsetWidth;
+  // 视频和多选工具栏仍固定在顶部。
   if (!write) {
+    dock.style.maxHeight = "";
     const rail = $("tools").getBoundingClientRect(), from = $("adders").getBoundingClientRect().right + 12, to = rail.left - 12, mid = (innerWidth - w) / 2;
     const [x, y] = to - from >= w ? [Math.min(to - w, Math.max(from, mid)), rail.top] : [mid, rail.bottom + 8];
     dock.style.transform = `translate(${Math.round(x)}px, ${Math.round(y)}px)`;
     return;
   }
-  const l = b.l * view.k + view.x, t = b.t * view.k + view.y, right = b.r * view.k + view.x, foot = b.b * view.k + view.y;
-  // 先试右、左、下、上，再试画布两侧。限制到窗口内后仍要检查原图。
-  const gap = 16, clamp = (v, min, max) => Math.max(min, Math.min(max, v));
-  const middle = (l + right - w) / 2;
-  const rects = board.cards.map((c) => {
-    const s = boxOf(c);
-    return { x: c.x * view.k + view.x, y: c.y * view.k + view.y, w: s.w * view.k, h: s.h * view.k };
-  });
-  const spots = [[right + gap, t], [l - gap - w, t], [middle, foot + gap], [middle, t - gap - h],
-    [o.r - w, t], [o.l, t]];
-  const free = spots.map(([x, y]) => ({ x: clamp(x, o.l, o.r - w), y: clamp(y, o.t, o.b - h), w, h }))
-    .find((spot) => !rects.some((r) => hits(spot, r, 8)));
-  let x = free?.x, y = free?.y;
-  if (!free) {
-    // 面板靠边时给这一排可见卡片留空间，不因远处卡片把整张画布缩小。
-    const onRight = o.r - right >= l - o.l;
-    x = onRight ? o.r - w : o.l;
-    y = clamp(t, o.t, o.b - h);
-    const leftEdge = onRight ? o.l : x + w + gap;
-    const rightEdge = onRight ? x - gap : o.r;
-    const row = { x: o.l, y: t, w: o.r - o.l, h: foot - t };
-    const group = bounds(board.cards.filter((c, i) => chosen.has(c.id) || hits(rects[i], row, 0)));
-    const available = rightEdge - leftEdge;
-    const fit = available / (group.r - group.l);
-    // 窄窗口仍要看得清原图；拖动视野时不强制整排归位。
-    const focus = fit >= 0.6 && act?.kind !== "pan" ? group : b;
-    const k = Math.max(0.12, Math.min(view.k, available / (focus.r - focus.l)));
-    view.x = clamp(l - b.l * k, leftEdge - focus.l * k, rightEdge - focus.r * k);
-    view.y = t - b.t * k;
-    view.k = k;
-    paintView();
-  }
+  // 生成面板覆盖原图，靠近边缘时只调整面板，不移动或缩放画布。
+  const o = room(), b = bounds(chosenCards());
+  dock.style.maxHeight = `${Math.floor(o.b - o.t)}px`;
+  const h = dock.offsetHeight;
+  const cx = (b.l + b.r) / 2 * view.k + view.x;
+  const cy = (b.t + b.b) / 2 * view.k + view.y;
+  const x = Math.max(o.l, Math.min(cx - w / 2, o.r - w));
+  const y = Math.max(o.t, Math.min(cy - h / 2, o.b - h));
   dock.style.transform = `translate(${Math.round(x)}px, ${Math.round(y)}px)`;
 }
 
