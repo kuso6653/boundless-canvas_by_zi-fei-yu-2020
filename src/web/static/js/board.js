@@ -301,7 +301,7 @@ function render() {
     $("today").textContent = limit === null ? `今天做了 ${used} 条` : `今天还能做 ${Math.max(0, limit - used)} 条`;
   }
   $("board-name").textContent = board.name;
-  document.title = `${board.name} - 让图动起来`;
+  document.title = `${board.name} - 无界画布`;
   $("undo").disabled = !past.length;
   $("tidy").disabled = $("fit").disabled = !board.cards.length;
   $("start").hidden = board.cards.length > 0;

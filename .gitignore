@@ -9,6 +9,7 @@ data/
 *.log
 .env
 config.json
+docker-compose.override.yml
 colab-token.json
 *.part
 .idea/

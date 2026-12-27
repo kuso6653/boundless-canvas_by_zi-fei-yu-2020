@@ -1,6 +1,10 @@
-# 让图动起来
+![无界画布 · Boundless Canvas｜让创意，不止于边界。](docs/assets/boundless-canvas.jpg)
 
-上传一张图，写下画面怎么动、镜头怎么走、想听到什么声音，就可以生成一段视频。在画布上选中第一段的尾帧，接着拍下一段，再把片段排好顺序，导出完整影片。
+# 无界画布 · Boundless Canvas
+
+无界画布是一个可以自己部署的 AI 影像创作平台。上传首帧，选好模型，写下镜头怎么动、想听到什么声音，就能生成第一段视频。把它放上无限画布，从同一帧试拍不同分支，再选出喜欢的镜头，排成故事并导出。
+
+支持 MiniMax H3、H3 Time 和兼容的视频接口。可以使用站内显卡、管理员共享的接口，或在管理员允许后接入自己的服务商。
 
 [![FastAI · MiniMax H3 参考价每秒 0.08 元，点击注册](docs/assets/fastai-banner.png)](https://www.fastaitoken.com/register?aff=R77459FR9JU6&utm=video)
 
@@ -10,15 +14,22 @@
 
 https://github.com/user-attachments/assets/f8628ac0-dbfe-48d3-bb9a-ca83527ce2eb
 
-[在浏览器中单独播放](https://cdn.jsdelivr.net/gh/zi-fei-yu-2020/h3-video@a0bec76a74ab7ee641c5abf659ba9f01ccb7eea6/docs/demo/site-tour.mp4)　[下载原画质 WebM（约 76 MB）](https://raw.githubusercontent.com/zi-fei-yu-2020/h3-video/a0bec76a74ab7ee641c5abf659ba9f01ccb7eea6/docs/demo/site-tour.webm)
+[在浏览器中单独播放](https://cdn.jsdelivr.net/gh/zi-fei-yu-2020/boundless-canvas@a0bec76a74ab7ee641c5abf659ba9f01ccb7eea6/docs/demo/site-tour.mp4)　[下载原画质 WebM（约 76 MB）](https://raw.githubusercontent.com/zi-fei-yu-2020/boundless-canvas/a0bec76a74ab7ee641c5abf659ba9f01ccb7eea6/docs/demo/site-tour.webm)
 
-全长 13 分 29 秒，无声。以下章节链接会在独立播放器中打开。
+全长 13 分 29 秒，无声。录屏保留了更名前的界面，当前界面见下方截图。以下章节链接会在独立播放器中打开。
 
-[00:51 创作页生成](https://cdn.jsdelivr.net/gh/zi-fei-yu-2020/h3-video@a0bec76a74ab7ee641c5abf659ba9f01ccb7eea6/docs/demo/site-tour.mp4#t=51)　[05:42 用户管理](https://cdn.jsdelivr.net/gh/zi-fei-yu-2020/h3-video@a0bec76a74ab7ee641c5abf659ba9f01ccb7eea6/docs/demo/site-tour.mp4#t=342)　[07:08 个人接口与画布续拍](https://cdn.jsdelivr.net/gh/zi-fei-yu-2020/h3-video@a0bec76a74ab7ee641c5abf659ba9f01ccb7eea6/docs/demo/site-tour.mp4#t=428)
+[00:51 创作页生成](https://cdn.jsdelivr.net/gh/zi-fei-yu-2020/boundless-canvas@a0bec76a74ab7ee641c5abf659ba9f01ccb7eea6/docs/demo/site-tour.mp4#t=51)　[05:42 用户管理](https://cdn.jsdelivr.net/gh/zi-fei-yu-2020/boundless-canvas@a0bec76a74ab7ee641c5abf659ba9f01ccb7eea6/docs/demo/site-tour.mp4#t=342)　[07:08 个人接口与画布续拍](https://cdn.jsdelivr.net/gh/zi-fei-yu-2020/boundless-canvas@a0bec76a74ab7ee641c5abf659ba9f01ccb7eea6/docs/demo/site-tour.mp4#t=428)
 
-[快速开始](#快速开始)　[登录与注册](#登录与注册)　[创作页](#创作页)　[画布续拍](#画布续拍)　[我的配置](#我的配置)　[管理后台](#管理后台)　[部署指南](deploy/README.md)　[版本发布](https://github.com/zi-fei-yu-2020/h3-video/releases)
+[快速开始](#快速开始)　[登录与注册](#登录与注册)　[创作页](#创作页)　[画布续拍](#画布续拍)　[我的配置](#我的配置)　[管理后台](#管理后台)　[部署指南](deploy/README.md)　[版本发布](https://github.com/zi-fei-yu-2020/boundless-canvas/releases)
 
 ## 快速开始
+
+**从 h3-video 升级**请先看[数据卷迁移说明](deploy/README.md#从旧版升级)，保留原来的账号、接口和作品。首次安装可直接克隆仓库。
+
+```sh
+git clone https://github.com/zi-fei-yu-2020/boundless-canvas.git
+cd boundless-canvas
+```
 
 ### Windows 本地预览
 
@@ -49,7 +60,7 @@ cp deploy/gateway_config.example.json config.json
 
 ```sh
 docker compose pull
-docker compose up -d
+docker compose up -d --no-build
 ```
 
 容器启动后，在浏览器中打开以下地址。
@@ -240,4 +251,4 @@ Content-Type: application/json
 - [测试](tests/) 在仓库根目录运行 `python -m pytest tests -q`，依赖安装见 [部署指南](deploy/README.md)。[演示录像](docs/demo/) 和 [页面截图](docs/screenshots/) 存在 `docs/`。
 - `work/` 保存本机配置和验证数据，默认预览实例在 `work/local/`，可用 `H3_DEV_HOME` 指定独立实例。该目录不进入 Git 和 Docker 镜像。
 
-每次推送到 `main`，[发布工作流](.github/workflows/image.yml) 会构建 `ghcr.io/zi-fei-yu-2020/h3-video` 镜像，递增版本号并更新 `latest`。在 [Releases](https://github.com/zi-fei-yu-2020/h3-video/releases) 可以查看各版更新记录、镜像拉取命令和部署说明。
+每次推送到 `main`，[发布工作流](.github/workflows/image.yml) 会构建 `ghcr.io/zi-fei-yu-2020/boundless-canvas` 镜像，递增版本号并更新 `latest`。在 [Releases](https://github.com/zi-fei-yu-2020/boundless-canvas/releases) 可以查看各版更新记录、镜像拉取命令和部署说明。

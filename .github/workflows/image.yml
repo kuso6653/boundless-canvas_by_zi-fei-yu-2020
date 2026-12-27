@@ -1,4 +1,4 @@
-# 推到 main 就发布一版镜像。版本从 v0.0.1 起，每次自动加最后一位。
+# 推到 main 就发布一版镜像。无界画布从 v0.1.0 起，每次自动加最后一位。
 name: 发布镜像
 
 on:
@@ -31,16 +31,16 @@ jobs:
             ver=${at#v}
           else
             last=$(git tag -l 'v[0-9]*.[0-9]*.[0-9]*' --sort=-v:refname | grep -E '^v[0-9]+\.[0-9]+\.[0-9]+$' | head -n 1 || true)
-            if [ -z "${last}" ]; then
-              ver=0.0.1
+            if [[ -z "$last" || "$last" == v0.0.* ]]; then
+              ver=0.1.0
             else
               ver=$(printf '%s' "${last#v}" | awk -F. '{printf "%d.%d.%d", $1, $2, $3+1}')
             fi
           fi
-          owner=$(printf '%s' "${GITHUB_REPOSITORY_OWNER}" | tr '[:upper:]' '[:lower:]')
+          repo=$(printf '%s' "${GITHUB_REPOSITORY}" | tr '[:upper:]' '[:lower:]')
           echo "version=${ver}" >> "$GITHUB_OUTPUT"
           echo "tag=v${ver}" >> "$GITHUB_OUTPUT"
-          echo "image=ghcr.io/${owner}/h3-video" >> "$GITHUB_OUTPUT"
+          echo "image=ghcr.io/${repo}" >> "$GITHUB_OUTPUT"
           echo "本版 ${ver}"
 
       - uses: docker/setup-buildx-action@v3
@@ -55,6 +55,11 @@ jobs:
         with:
           context: .
           push: true
+          labels: |
+            org.opencontainers.image.title=Boundless Canvas
+            org.opencontainers.image.source=${{ github.server_url }}/${{ github.repository }}
+            org.opencontainers.image.revision=${{ github.sha }}
+            org.opencontainers.image.version=${{ steps.ver.outputs.version }}
           tags: |
             ${{ steps.ver.outputs.image }}:${{ steps.ver.outputs.version }}
             ${{ steps.ver.outputs.image }}:latest
@@ -91,6 +96,10 @@ jobs:
               echo
               git log --no-merges --format='- %s (%h)' "${previous:+$previous..}$tag"
               echo
+              if [[ "$tag" == v0.1.0 ]]; then
+                echo "旧版升级请先阅读[数据卷迁移说明]($GITHUB_SERVER_URL/$GITHUB_REPOSITORY/blob/$tag/deploy/README.md#从旧版升级)，确认新服务沿用原来的数据卷。"
+                echo
+              fi
               echo '## 拉取此版本'
               echo
               echo '```bash'
@@ -103,23 +112,7 @@ jobs:
               fi
               echo "$links"
             } > "$notes"
-            gh release create "$tag" --verify-tag --title "h3-video $tag" --notes-file "$notes"
+            gh release create "$tag" --verify-tag --title "无界画布 · $tag" --notes-file "$notes"
           }
 
-          # 仅修正上一版的链接排版，保留其余发布说明。
-          if [[ "$TAG" == v0.0.3 && "$GITHUB_REPOSITORY" == zi-fei-yu-2020/h3-video ]]; then
-            old="$RUNNER_TEMP/v0.0.2.md"
-            gh release view v0.0.2 --json body --jq .body > "$old"
-            sed -E '/^\[部署说明\]/ { N; s/\)[[:space:]]+· (\[完整改动\])/)　\1/; }' "$old" > "$old.new"
-            if ! cmp -s "$old" "$old.new"; then
-              gh release edit v0.0.2 --notes-file "$old.new"
-            fi
-          fi
           publish "$TAG"
-
-      - name: 镜像设为公开
-        continue-on-error: true
-        env:
-          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-        run: |
-          gh api --method PATCH "/user/packages/container/h3-video" -f visibility=public >/dev/null

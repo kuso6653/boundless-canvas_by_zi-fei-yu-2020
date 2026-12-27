@@ -51,7 +51,7 @@ def main(source):
         font.flavor = "woff2"
         path = OUT / f"ui-{i}.woff2"
         font.save(path)
-        css.append(f'@font-face {{ font-family: "H3 Sans"; src: url("ui-{i}.woff2") format("woff2"); font-weight: 400 800; '
+        css.append(f'@font-face {{ font-family: "Canvas Sans"; src: url("ui-{i}.woff2") format("woff2"); font-weight: 400 800; '
                    f"font-display: swap; unicode-range: {ranges(have)}; }}")
         print(path.name, len(have), f"{path.stat().st_size / 1024:.0f} KB")
     (OUT / "font.css").write_text("\n".join(css) + "\n", encoding="utf-8", newline="\n")

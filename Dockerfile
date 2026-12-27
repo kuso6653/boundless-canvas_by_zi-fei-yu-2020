@@ -1,6 +1,6 @@
 FROM python:3.12-slim-bookworm
 
-WORKDIR /opt/h3-video
+WORKDIR /opt/boundless-canvas
 
 COPY requirements.txt requirements-colab.txt ./
 RUN pip install --no-cache-dir -r requirements.txt -r requirements-colab.txt

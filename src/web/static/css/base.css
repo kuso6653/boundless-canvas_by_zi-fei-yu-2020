@@ -2,7 +2,7 @@
 /* 主题：雾青底、松墨字、朱红主按钮。标志元素是「帧尺」：5 秒正好 124 帧，用一排细刻度表示时间、进度和分隔。 */
 
 :root {
-  --font: "H3 Sans", "PingFang SC", "Noto Sans SC", "Microsoft YaHei UI", "Microsoft YaHei", system-ui, sans-serif;
+  --font: "Canvas Sans", "PingFang SC", "Noto Sans SC", "Microsoft YaHei UI", "Microsoft YaHei", system-ui, sans-serif;
   --paper: #edf1f0;
   --panel: #ffffff;
   --glass: rgb(255 255 255 / .92);

@@ -35,7 +35,7 @@ class Bark:
             threading.Thread(target=self._send, args=(title, body), daemon=True, name="h3-bark").start()
 
     def _send(self, title, body):
-        note = {"title": title, "body": body, "group": "让图动起来", "level": "timeSensitive"}
+        note = {"title": title, "body": body, "group": "无界画布", "level": "timeSensitive"}
         if self.site:
             note["url"] = self.site
         try:

@@ -723,10 +723,10 @@ function render(wait = false) {
     watching = running.id;
     document.title = running.status === "queued" ? "排队中" : running.step ? `${Math.round((running.step / running.steps) * 100)}% 生成中` : "准备中";
   } else if (ended) {
-    document.title = ended.status === "done" ? "做好了 - 让图动起来" : "没做成 - 让图动起来";
+    document.title = ended.status === "done" ? "做好了 - 无界画布" : "没做成 - 无界画布";
     if (!document.hidden) watching = "";
   } else {
-    document.title = "让图动起来";
+    document.title = "无界画布";
   }
 }
 

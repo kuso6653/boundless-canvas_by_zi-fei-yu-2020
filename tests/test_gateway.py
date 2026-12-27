@@ -177,6 +177,8 @@ def test_page_assets_follow_content_changes(world, tmp_path, monkeypatch):
     for client, path in [(w.client(), "/login"), *((admin, p) for p in ("/", "/board", "/my-config", "/admin", "/admin/users"))]:
         page = client.get(path)
         assert page.status_code == 200 and page.headers["cache-control"] == "no-store"
+        assert re.search(r"<title>[^<]*无界画布</title>", page.text)
+        assert 'class="brand"' in page.text and '/static/icon.svg?v=' in page.text
         urls = re.findall(r'(?:src|href)="(/static/[^"#]+)', page.text)
         assets = {u for u in urls if u.split("?")[0].endswith((".js", ".css", ".svg"))}
         assert any("/js/" in u for u in assets)

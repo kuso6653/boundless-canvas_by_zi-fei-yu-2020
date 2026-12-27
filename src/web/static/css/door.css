@@ -1,10 +1,12 @@
 body { display: grid; place-items: center; padding: clamp(24px, 5vw, 84px); }
 main { display: grid; grid-template-columns: 1.35fr minmax(420px, 1fr); width: min(1210px, 100%); min-height: min(700px, 85svh); background: var(--panel); border-radius: 28px; overflow: hidden; box-shadow: var(--shade); }
-.stage { position: relative; isolation: isolate; display: flex; flex-direction: column; justify-content: space-between; padding: 32px; background: var(--pine); }
+.stage { position: relative; isolation: isolate; display: flex; flex-direction: column; color: white; padding: 32px; background: var(--pine); }
 .scene, .stage::after { position: absolute; inset: 0; z-index: -2; object-fit: cover; object-position: 48% 49%; }
-.stage::after { content: ""; z-index: -1; background: linear-gradient(180deg, rgb(8 30 32 / .46), transparent 25% 72%, rgb(8 30 32 / .73)); }
-.brand { color: white; font-size: 21px; }
-.brand img { width: 36px; height: 36px; }
+.stage::after { content: ""; z-index: -1; background: linear-gradient(180deg, rgb(8 30 32 / .65), transparent 29% 59%, rgb(8 30 32 / .85)); }
+.brand { color: inherit; font-size: 22px; line-height: 1.3; letter-spacing: .08em; }
+.brand small { display: block; margin-top: 3px; font: 600 10px/1.3 Arial, sans-serif; letter-spacing: .14em; text-transform: uppercase; }
+.tagline { margin: auto 0 22px; font-size: clamp(24px, 2.3vw, 36px); font-weight: 650; letter-spacing: .04em; }
+.brand img { width: 50px; height: 50px; }
 .timeline { display: flex; gap: 18px; align-items: center; color: white; font: 13px ui-monospace, Consolas, monospace; }
 .ruler { flex: 1; --tick: var(--on-scrim-soft); --done: 1; }
 .panel { display: grid; align-items: center; padding: 52px clamp(36px, 4vw, 68px); }
@@ -33,9 +35,11 @@ input::placeholder { color: var(--soft); opacity: .85; }
   main { grid-template-columns: minmax(0,1fr); grid-template-rows: clamp(170px, 30svh, 320px) 1fr; border-radius: 0; min-height: 100svh; }
   .stage { padding: 18px 22px; }
   .brand { font-size: 17px; }
-  .brand img { width: 28px; height: 28px; }
+  .brand img { width: 39px; height: 39px; }
+  .brand small { font-size: 9px; }
+  .tagline { margin-bottom: 10px; font-size: 18px; }
   .timeline { font-size: 11px; gap: 12px; }
-  .ruler { height: 7px; }
+  .ruler { height: 7px; -webkit-mask: repeating-linear-gradient(90deg, black 0 1px, transparent 1px 4px); mask: repeating-linear-gradient(90deg, black 0 1px, transparent 1px 4px); }
   .panel { padding: 30px 24px; }
   #intro { font-size: 14px; }
   #modes { margin-top: 14px; }

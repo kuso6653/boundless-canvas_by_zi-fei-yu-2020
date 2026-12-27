@@ -1,4 +1,4 @@
-"""H3 图生视频网关：登录、排队、预计时间、播放和下载。
+"""无界画布网关：登录、排队、预计时间、播放和下载。
 
 启动：python src/gateway.py，配置全部来自环境变量，见 Settings.from_env。
 生成后端可替换：H3_BACKEND=colab 按需开关 Colab 显卡，comfy 直接连 ComfyUI，mock 为本机模拟。

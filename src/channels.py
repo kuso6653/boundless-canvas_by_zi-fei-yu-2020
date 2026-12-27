@@ -155,7 +155,7 @@ class Http:
     def download(self, url, home, headers):
         """下载成片，可以跳转。只有和 home 同源的那几跳才带 headers。"""
         for _ in range(6):
-            mine = headers if origin(url) == origin(home) else {"User-Agent": "h3-video"}
+            mine = headers if origin(url) == origin(home) else {"User-Agent": "boundless-canvas"}
             code, got, raw = self._send("GET", url, mine, timeout=180)
             if code not in MOVED:
                 return code, got.get("Content-Type") or "", raw
@@ -239,8 +239,8 @@ def clean_auth(auth):
 def headers_for(row):
     key = row["api_key"]
     if row.get("auth") == "x-api-key":
-        return {"X-API-Key": key, "Accept": "application/json", "User-Agent": "h3-video"}
-    return {"Authorization": f"Bearer {key}", "Accept": "application/json", "User-Agent": "h3-video"}
+        return {"X-API-Key": key, "Accept": "application/json", "User-Agent": "boundless-canvas"}
+    return {"Authorization": f"Bearer {key}", "Accept": "application/json", "User-Agent": "boundless-canvas"}
 
 
 def _detail(data):
@@ -504,7 +504,7 @@ def models(url, http, fresh=False):
     if rows and not fresh and time.monotonic() - at < 600:
         return rows
     try:
-        code, data = http.request("GET", url + "/api/v1/models", {"Accept": "application/json", "User-Agent": "h3-video"}, timeout=15)
+        code, data = http.request("GET", url + "/api/v1/models", {"Accept": "application/json", "User-Agent": "boundless-canvas"}, timeout=15)
     except ApiFail:
         return rows
     got = data.get("data") or data.get("models") if isinstance(data, dict) else data

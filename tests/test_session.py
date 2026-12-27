@@ -432,7 +432,7 @@ def test_bark_request_and_secrecy(caplog):
         address = f"http://127.0.0.1:{server.server_port}/SECRETKEY"
         s.Bark(address + "/", "https://v.example")._send("可以玩了", "正文")
         assert got == [("/SECRETKEY", "application/json; charset=utf-8",
-                        {"title": "可以玩了", "body": "正文", "group": "让图动起来", "level": "timeSensitive", "url": "https://v.example"})]
+                        {"title": "可以玩了", "body": "正文", "group": "无界画布", "level": "timeSensitive", "url": "https://v.example"})]
         answer[0] = 500
         s.Bark(address)._send("a", "b")
         assert "url" not in got[1][2]
