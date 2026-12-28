@@ -60,6 +60,8 @@
 /* 图片像洗出来的照片，带一圈边；视频满画面，下面有自己的 5 秒帧尺 */
 .card { position: absolute; left: 0; top: 0; cursor: pointer; transition: --done var(--pace, 1s) linear; }
 .card:focus-visible { outline: none; }
+.card.photo .face { cursor: grab; }
+.card.photo:active .face { cursor: grabbing; }
 .card .face { position: relative; border-radius: var(--r-s); overflow: hidden; background: var(--well); box-shadow: var(--shade); transition: box-shadow var(--quick); }
 .card.photo .face { box-shadow: 0 0 0 6px var(--panel), 0 0 0 7px var(--line), var(--shade); }
 .card .face img, .card .face video { object-fit: cover; pointer-events: none; -webkit-user-drag: none; }

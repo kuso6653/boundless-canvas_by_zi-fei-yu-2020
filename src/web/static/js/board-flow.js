@@ -169,7 +169,7 @@ const BoardFlow = (() => {
       if (problem) return toast(problem);
       $("dock").dataset.key = "";
       change(() => board.links.push([c.id, id]));
-      toast("已连接，点击目标节点可查看或断开输入。");
+      toast(card(id).type === "image" ? "已连接，右键单击图片可查看或断开输入。" : "已连接，点击目标节点可查看或断开输入。");
     };
     node.append(port);
   }

@@ -15,6 +15,7 @@ const sizes = new Map();    // 图片号 -> [宽, 高]
 const nodes = new Map();    // 卡片号 -> 元素
 const view = { x: 0, y: 0, k: 1 };
 let chosen = new Set();
+let generationCard = null;  // 选中图片只用于操作卡片，生成面板需单独打开。
 let past = [];              // 撤销用的快照
 let misses = 0;
 let timer = 0;
@@ -388,6 +389,7 @@ function buildCard(c, j) {
     face.append(img(""));
     node.classList.add("photo");
     node.setAttribute("aria-label", "图片");
+    node.title = "左键拖动，右键打开生成面板，双击预览";
   } else {
     const pale = !j || j.status !== "done";
     face.append(img(pale ? "dim" : ""));
@@ -441,13 +443,15 @@ function drawEdges() {
 
 function drawDock() {
   const dock = $("dock"), cards = chosenCards();
-  dock.hidden = !cards.length || dragging;
-  if (!cards.length) {
+  const only = cards.length === 1 ? cards[0] : null;
+  if (only?.id !== generationCard) generationCard = null;
+  const closed = !cards.length || (only?.type === "image" && !generationCard);
+  dock.hidden = closed || dragging;
+  if (closed) {
     dock.dataset.key = "";
     dock.replaceChildren();
     return;
   }
-  const only = cards.length === 1 ? cards[0] : null;
   const key = cards.map((c) => `${c.id}${c.type === "video" ? `${jobOf(c)?.status}${jobOf(c)?.hold || ""}${jobOf(c)?.stopping || ""}${jobOf(c)?.sent || ""}` : ""}${board.story.includes(c.id)}`).join() +
     (only?.type === "image" ? `${state?.tiers.map((t) => t.id).join()}|${state?.use_gpu}|${channelList().map((c) => c.id + c.name).join()}` : "");
   if (dock.dataset.key !== key) {
@@ -683,10 +687,11 @@ function drop(cards, undoable = true) {
 
 // ---------- 生成 ----------
 
-function choose(ids, focusAsk) {
+function choose(ids, openGeneration = false) {
   chosen = new Set(ids);
+  generationCard = openGeneration ? ids[0] : null;
   render();
-  if (focusAsk && $("ask")) $("ask").focus({ preventScroll: true });
+  if (openGeneration) $("ask")?.focus({ preventScroll: true });
 }
 
 async function addVideo(id, from, boardId) {
@@ -858,7 +863,7 @@ async function addFiles(files, at) {
     }
     board.cards.push(...made);
   });
-  choose(made.map((c) => c.id), made.length === 1);
+  choose(made.map((c) => c.id));
   if (board.cards.length === made.length) fitAll(); else reveal(...made);
 }
 
@@ -1086,9 +1091,20 @@ let act = null;             // 当前手势：{kind: "pan" | "cards" | "lasso" |
 let tabbing = false;
 let held = false;           // 按住空格时拖动只移动视野
 
+space.addEventListener("contextmenu", (e) => {
+  const node = e.target.closest(".card.photo");
+  if (!node || e.target.closest(".flow-port, .flow-group") || Shots.active()) return;
+  e.preventDefault();
+  if (!act) choose([node.dataset.id], true);
+});
+
 space.addEventListener("pointerdown", (e) => {
   if (e.target.closest(".adders, .tools, .dock, .works-box, .start button, .flow-port, .flow-group")) return;
   if (e.button === 2) return;
+  if (generationCard) {
+    generationCard = null;
+    drawDock();
+  }
   fingers.set(e.pointerId, e);
   space.setPointerCapture(e.pointerId);
   if (fingers.size === 2) {
