@@ -4,7 +4,8 @@ services:
     build: .
     image: ghcr.io/zi-fei-yu-2020/boundless-canvas:${CANVAS_VERSION:-latest}
     ports:
-      - "18117:18117"
+      # 默认只让本机访问（配反向代理）。要直接从别的机器访问，在 .env 里设 CANVAS_BIND=0.0.0.0
+      - "${CANVAS_BIND:-127.0.0.1}:18117:18117"
     env_file:
       - .env
     volumes:

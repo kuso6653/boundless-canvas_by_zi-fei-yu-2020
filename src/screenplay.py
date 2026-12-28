@@ -12,7 +12,7 @@ from basics import Fail
 KINDS = {"character": "角色", "scene": "场景", "prop": "道具"}
 FORMATS = {
     "story": '根据创意编写中文短剧本，含人物、场景与动作。返回 {"story":"剧本全文"}。',
-    "assets": '提取角色、场景、道具。返回 {"assets":[{"name":"唯一名称","kind":"character 或 scene 或 prop","description":"外观与设定"}]}。最多 40 项。',
+    "assets": '提取角色、场景、道具。返回 {"assets":[{"name":"唯一名称","kind":"character 或 scene 或 prop","description":"外观与设定"}]}。description 只写跨镜头不变的样子，例如长相、服装、材质、陈设、光线，不写剧情、动作和其他角色。最多 40 项。',
     "shots": '按总时长和镜头数拆镜。返回 {"shots":[{"name":"唯一镜名","action":"画面动作","seconds":5,"refs":["清单中的名称"],"framing":"景别","camera":"运镜","dialogue":"台词","audio":"声音","imagePrompt":"图片描述","videoPrompt":"视频描述"}]}。每镜 1 到 60 整秒，最多 40 镜。'
 }
 

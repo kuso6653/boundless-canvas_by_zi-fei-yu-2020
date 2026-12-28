@@ -146,6 +146,23 @@ class Library:
                 self.boards.profiles[ident] = entry
             return self._item(user, kind, ident)
 
+    def delete(self, user, body):
+        """删掉图片、角色或场景。还在画布或设定里用着的先不删，说清楚在哪用着。"""
+        kind, ident = field(body, "kind", 16), field(body, "id", 40)
+        if kind not in ("image", *PROFILES) or not ident:
+            raise Fail(400, "请选择要删除的图片、角色或场景。")
+        with self.lock, self.studio.cond:
+            self.studio.latest_user(user)
+            item = self._item(user, kind, ident)
+            if body.get("rev") != item["rev"]:
+                raise Fail(409, "素材已变更，请刷新素材库。")
+            uses = self.boards.uses(user, kind, ident)
+            if uses:
+                more = f" 等 {len(uses)} 处" if len(uses) > 4 else ""
+                raise Fail(409, "还在使用：" + "、".join(uses[:4]) + more + "。先从这些地方移除，再删除。")
+            (self.boards.delete_asset if kind == "image" else self.boards.delete_profile)(ident)
+        return {"ok": True}
+
     def place(self, user, body):
         kind, ident = field(body, "kind", 16), field(body, "id", 40)
         target = field(body, "board", 40)

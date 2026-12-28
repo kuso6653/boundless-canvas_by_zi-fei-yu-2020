@@ -41,8 +41,10 @@ function draw() {
   const personal = state.access.personal;
   markAdmin();
   $("me").textContent = state.me.name;
-  const { used, limit } = state.today;
-  $("today").textContent = limit === null ? "今天做了 " + used + " 条" : "今天还能做 " + Math.max(0, limit - used) + " 条";
+  showToday($("today"));
+  $("change-password").hidden = state.me.admin;
+  $("account-note").textContent = state.me.admin ? "管理员的密码在服务器的 config.json 里修改。" :
+    "忘记密码请联系管理员重置，重置会清除你保存的个人接口。";
   $("new-supplier").hidden = $("banner").hidden = !personal;
   const all = rows();
   const groups = suppliers().map((s) => ({ ...s, items: all.filter((m) => m.supplier === s.id) }));
@@ -287,7 +289,9 @@ function renderCatalog() {
   const simplify = (value) => value.toLowerCase().replace(/[ _-]+/g, "");
   const query = simplify(input);
   const matchesInput = (id) => simplify(id).includes(query);
-  const preset = (suggestions[p] || []).filter((id) => !catalog?.includes(id) && matchesInput(id));
+  const known = suggestions[p] || [];
+  // 目录里已经有常用的那个，就不必再提示另一个没列出
+  const preset = catalog && known.some((id) => catalog.includes(id)) ? [] : known.filter((id) => matchesInput(id));
   $("suggestions").replaceChildren(el("small", { textContent: "常用 ID" }), ...preset.map((id) => {
     const btn = button(id, () => pickModel(id), "preset");
     btn.setAttribute("aria-pressed", String(input === id));
@@ -362,7 +366,24 @@ for (const d of document.querySelectorAll("dialog")) {
   for (const btn of d.querySelectorAll(".close")) btn.onclick = () => d.close();
   d.oncancel = (e) => { if (busy) e.preventDefault(); };
 }
-$("logout").onclick = () => run(async () => { await send("/api/logout"); location.replace("/login"); });
+$("logout").onclick = () => run(signOut);
+$("change-password").onclick = () => {
+  $("password-form").reset();
+  report("password-error");
+  $("password-dialog").showModal();
+};
+$("password-dialog").onclose = () => $("password-form").reset();
+$("password-form").onsubmit = (e) => {
+  e.preventDefault();
+  const old = $("password-old").value, next = $("password-new").value;
+  if (next !== $("password-again").value) return report("password-error", "两次输入的新密码不一样。");
+  run(async () => {
+    await send("/api/account/password", { old, new: next });
+    $("password-dialog").close();
+    await refresh(true);
+    $("account-note").textContent = "密码已修改，其他设备需要重新登录。";
+  }, "password");
+};
 const syncAccess = () => refresh().catch(() => {});
 document.addEventListener("visibilitychange", syncAccess);
 setInterval(syncAccess, 12000);

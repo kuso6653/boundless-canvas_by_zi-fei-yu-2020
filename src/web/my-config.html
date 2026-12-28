@@ -45,7 +45,7 @@
         <picture>
           <source media="(max-width: 480px)" srcset="/static/fastai-mobile.webp" width="1044" height="468">
           <img src="/static/fastai.webp" width="1680" height="504" loading="lazy"
-               alt="前往 FastAI 注册（新标签页）。使用谷歌账号注册，赠送 1 元。MiniMax H3 每秒 0.08 元。">
+               alt="前往 FastAI 注册（新标签页）。使用谷歌账号注册，赠送 1 元。MiniMax H3 每秒 0.07 元。">
         </picture>
       </a>
       <section class="suppliers" aria-labelledby="directory-title">
@@ -55,6 +55,13 @@
         </header>
         <div id="supplier-list"></div>
         <p id="access-note"></p>
+      </section>
+      <section class="suppliers" aria-labelledby="account-title">
+        <header class="section-bar">
+          <h2 id="account-title">账号密码</h2>
+          <button type="button" class="link" id="change-password" hidden>修改密码</button>
+        </header>
+        <p class="empty" id="account-note"></p>
       </section>
     </div>
   </div>
@@ -126,6 +133,24 @@
     </fieldset>
     <footer><button type="button" class="quiet danger" id="remove-model" hidden>删除模型</button>
       <button type="button" class="quiet close">取消</button><button type="submit" class="main" id="save-model">保存并设为默认</button></footer>
+  </form>
+</dialog>
+
+<dialog id="password-dialog" aria-labelledby="password-title">
+  <form id="password-form">
+    <header class="section-bar"><h2 id="password-title">修改密码</h2>
+      <button type="button" class="close" aria-label="关闭"><svg class="icon"><use href="/static/icons.svg#x"/></svg></button></header>
+    <fieldset class="content">
+      <div class="field"><label for="password-old">当前密码</label>
+        <input id="password-old" type="password" maxlength="128" required autocomplete="current-password"></div>
+      <div class="field"><label for="password-new">新密码</label>
+        <input id="password-new" type="password" minlength="8" maxlength="128" required autocomplete="new-password">
+        <small>8 到 128 个字符。修改后其他设备会退出登录，个人接口配置保留。</small></div>
+      <div class="field"><label for="password-again">再输一次新密码</label>
+        <input id="password-again" type="password" minlength="8" maxlength="128" required autocomplete="new-password"></div>
+      <p id="password-error" class="problem" role="alert" hidden></p>
+    </fieldset>
+    <footer><button type="button" class="quiet close">取消</button><button type="submit" class="main">保存新密码</button></footer>
   </form>
 </dialog>
 </body>

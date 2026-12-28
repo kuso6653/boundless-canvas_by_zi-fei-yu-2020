@@ -5,6 +5,7 @@ from dataclasses import dataclass
 
 from PIL import Image, ImageChops, ImageFilter, ImageOps
 
+import align
 from basics import Fail
 
 REMOTE = {"inpaint", "outpaint", "cutout"}
@@ -40,7 +41,7 @@ def validate(source, body, mask):
             raise Fail(400, "请选择 2 倍或 4 倍。")
         factor = int(body["factor"])
         width, height = width * factor, height * factor
-        prompt = f"本地放大 {factor} 倍"
+        prompt = f"放大 {factor} 倍"
     elif op == "outpaint":
         try:
             bounds = json.loads(body.get("bounds", ""))
@@ -54,7 +55,7 @@ def validate(source, body, mask):
             raise Fail(400, "请扩大画布并确保原图完全在画布内。")
         width, height = w, h
     elif op == "cutout":
-        prompt = "移除背景，完整保留主体和细节，输出真正的透明背景。"
+        prompt = "移除背景"
     elif op == "erase":
         prompt = "手动移除背景"
     if width * height > MAX_PIXELS:
@@ -119,11 +120,21 @@ def working_area(size):
     return canvas, (left, top, left + dw, top + dh)
 
 
+def instruction(edit, canvas):
+    """有的模型不看尺寸参数，还会顺手重画整张图，所以把比例和“别动原图”写进要求里。"""
+    ratio = {(1536, 1024): "3:2", (1024, 1536): "2:3"}.get(canvas, "1:1")
+    if edit.operation == "inpaint":
+        return f"只修改蒙版标出的区域，其余部分的内容、位置、光线和颜色保持不变。\n{edit.prompt}\n画面比例 {ratio}"
+    if edit.operation == "outpaint":
+        return f"把画面向四周透明的部分自然延伸，原图里的内容、位置、大小、光线和颜色保持不变。\n{edit.prompt}\n画面比例 {ratio}"
+    return "移除背景，完整保留主体的形状、位置、颜色和细节，输出真正的透明背景。"
+
+
 def prepare(path, edit, mask):
     source = source_image(path)
     canvas, box = working_area(edit.size)
     size = (box[2] - box[0], box[3] - box[1])
-    params = {"prompt": edit.prompt, "size": "%dx%d" % canvas}
+    params = {"prompt": instruction(edit, canvas), "size": "%dx%d" % canvas}
     layer = Image.new("RGBA", canvas)
     stencil = None
     if edit.operation == "outpaint":
@@ -149,7 +160,7 @@ def prepare(path, edit, mask):
     return params, png(layer), png(stencil) if stencil else None
 
 
-def extend_boundary(image, source, xy):
+def extend_boundary(image, source, xy, widest=72):
     """模型有时重绘整个场景。在扩展区域内接续原图边缘，原图保持逐像素不变。"""
     import numpy as np
 
@@ -161,7 +172,7 @@ def extend_boundary(image, source, xy):
     for side, space in enumerate((x, y, image.width-x-w, image.height-y-h)):
         vertical = side % 2 == 0
         limit = w if vertical else h
-        width = min(space, limit, 72, max(1, round(min(w,h)*.055)))
+        width = min(space, limit, widest, max(1, round(min(w,h)*.055)))
         if width < 3:
             continue
         if side == 0:
@@ -187,19 +198,70 @@ def extend_boundary(image, source, xy):
         image.paste(strip, place, Image.fromarray((alpha*255).astype("uint8")))
 
 
+def same_shape(size, other):
+    return abs(size[0] / size[1] / (other[0] / other[1]) - 1) < 0.02
+
+
 def finish(path, edit, mask, result):
+    """把服务商返回的图合成为新版本，返回 (图片, 需要告诉用户的话)。
+
+    付过费的结果不丢弃：对得上就精确贴回原图，对不上就把模型的整张图存成新版本并说明。
+    """
     canvas, box = working_area(edit.size)
-    if result.size != canvas:
-        raise Fail(502, "服务商返回尺寸与请求不符，未覆盖原图。请核对接口支持的尺寸和扣费记录。")
-    image = result.crop(box).convert("RGBA").resize(edit.size, Image.Resampling.LANCZOS)
+    # 有的接口按请求的带边画布返回，有的只返回其中的画面
+    framed = same_shape(result.size, canvas)
+    if framed and result.size != canvas:
+        result = result.resize(canvas, Image.Resampling.LANCZOS)
     if edit.operation == "cutout":
-        lo, hi = image.getchannel("A").getextrema()
-        if lo > 0 or hi == 0:
-            raise Fail(502, "结果缺少透明背景或可见主体，未保存。请检查模型能力和扣费记录。")
-        return image
+        return cutout(result.convert("RGBA"), box if framed else None)
     source = source_image(path)
     if edit.operation == "outpaint":
+        return outpaint(edit, source, result, box if framed else None)
+    chosen = selection(mask, source.size)
+    keep = ImageOps.invert(chosen)
+    fit = align.locate(source, result, keep)
+    if fit:
+        image = align.match_tone(align.warp(result, fit, source.size)[0], source, keep)
+    elif framed:
+        image = result.crop(box).resize(source.size, Image.Resampling.LANCZOS)
+    elif same_shape(result.size, source.size):
+        image = result.resize(source.size, Image.Resampling.LANCZOS)
+    else:
+        return result.convert("RGBA"), "模型重画了整张图，和原图对不上，已把模型的结果存为新版本。"
+    # 选区边缘向内柔化，选区以外一个像素都不动
+    soft = ImageChops.darker(chosen, chosen.filter(ImageFilter.GaussianBlur(max(1, min(source.size) * .006))))
+    return Image.composite(image.convert("RGBA"), source, soft), ""
+
+
+def cutout(image, box):
+    alpha = image.getchannel("A")
+    lo, hi = alpha.getextrema()
+    if hi == 0:
+        raise Fail(502, "服务商返回了一张空白图片，未保存。请核对扣费记录。")
+    if lo > 0:
+        return image, "模型没有返回透明背景，已把它的结果存为普通新版本。可以改用「手动涂抹擦除」，或换一个支持透明背景的模型。"
+    # 主体没有超出原图范围才裁掉补的边，否则会切掉主体
+    if box:
+        x0, y0, x1, y1 = alpha.point(lambda v: 255 if v > 8 else 0).getbbox() or box
+        if x0 >= box[0] and y0 >= box[1] and x1 <= box[2] and y1 <= box[3]:
+            image = image.crop(box)
+    return image, ""
+
+
+def outpaint(edit, source, result, box):
+    opaque = source.getchannel("A").getextrema()[0] == 255
+    fit = align.locate(source, result) if opaque else None
+    if fit:
+        image, missing = align.warp(result, fit, edit.size, edit.position)
+        if missing < 0.04:
+            image = align.match_edges(image, source, edit.position).convert("RGBA")
+            extend_boundary(image, source, edit.position, 28)       # 内容已经对齐，接缝只需很窄的过渡
+            image.paste(source, edit.position)
+            return image, ""
+    elif box:
+        image = result.crop(box).convert("RGBA").resize(edit.size, Image.Resampling.LANCZOS)
         extend_boundary(image, source, edit.position)
         image.paste(source, edit.position)
-        return image
-    return Image.composite(image, source, selection(mask, source.size))
+        return image, ""
+    return (ImageOps.fit(result.convert("RGB"), edit.size, Image.Resampling.LANCZOS).convert("RGBA"),
+            "模型重画了整张图，原图部分和之前略有不同，已存为新版本。")

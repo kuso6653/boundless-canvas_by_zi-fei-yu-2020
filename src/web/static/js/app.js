@@ -8,12 +8,13 @@ let misses = 0;
 let busy = false;
 let timer = 0;
 let watching = "";          // 上次还在做的那条，用来在标签页标题上提示结果
-let chosen = false;         // 用户自己选过画质，之后就不再替他选
-let eased = false;          // 因为人多，替他选过一次快速
+let query = "";             // 作品搜索词
+let lastReply = "";         // 上一次收到的内容，没变就不重画
 let doing = null;           // 上次还没做完的编号，用来认出刚做好的
 const fresh = new Set();    // 这次打开网页后做好、还没点开看过的
 const submitted = new Map();   // 只跟踪当前页面提交的任务，避免打开历史作品或其他窗口的任务
 let draftVersion = 0;
+let lastOrder = null;       // 上一次提交的内容，用来拦手滑的重复提交
 
 const IDEAS = [
   ["转头看镜头", "慢慢转过头看向镜头，镜头轻轻推近，能听到窗外的雨声。"],
@@ -50,6 +51,7 @@ async function poll({ page = state?.gallery.page || 1, focus = opened || wanted,
     if (!next || (focus && !next.jobs.some((j) => j.id === focus))) {
       const params = new URLSearchParams({ page });
       if (focus) params.set("focus", focus);
+      if (query) params.set("q", query);
       if (submitted.size) params.set("watch", [...submitted.keys()].join());
       const reply = await fetch("/api/state?" + params, { signal: AbortSignal.timeout(15000) });
       if (reply.status === 401) return location.replace("/login");
@@ -84,14 +86,51 @@ async function poll({ page = state?.gallery.page || 1, focus = opened || wanted,
     if (flip) $("page-error").hidden = false;
   }
   $("works").ariaBusy = "false";
+  const reply = misses ? "" : JSON.stringify(state);
+  if (reply && reply === lastReply && !preview && !flip && !wanted) return schedule();
+  lastReply = reply;
   render(preview?.wait);
   if (flip && !misses && !$("works").hidden && $("works").getBoundingClientRect().top < 0) {
     $("works").scrollIntoView({ block: "start" });
   }
   if (request !== requestId) return;
+  schedule();
+}
+
+function schedule() {     // 有任务在做才勤问，空闲时放慢
   const working = state && state.jobs.some(active);
   clearTimeout(timer);
-  timer = setTimeout(poll, document.hidden ? (working ? 8000 : 30000) : 2500);
+  timer = setTimeout(poll, document.hidden ? (working ? 8000 : 30000) : working || misses ? 2500 : 10000);
+}
+
+// ---------- 草稿 ----------
+
+let draftTimer = 0, draftReady = false;
+function keepDraft() {
+  if (!draftReady) return;
+  clearTimeout(draftTimer);
+  draftTimer = setTimeout(() => Drafts.set("video", {
+    prompt: $("prompt").value, secs, tier, refs: refs.map((r) => r.blob),
+    picked: picked && { ratio: picked.ratio, file: picked.file, from: picked.from, asset: picked.asset },
+  }), 300);
+}
+
+async function restoreDraft() {
+  const draft = await Drafts.get("video");
+  // 读草稿期间已经动手写了，就以现在的为准
+  if (draft && !picked && !refs.length && !$("prompt").value) {
+    const kept = draft.picked;
+    if (kept) {
+      const url = kept.file ? URL.createObjectURL(kept.file) : kept.asset ? `/api/assets/${kept.asset}?full=1` : media({ id: kept.from }, "image");
+      try { await loadImage(url); setPicked({ ...kept, url }); } catch { /* 原图已经删了 */ }
+    }
+    if (draft.refs?.length) setRefs(draft.refs);
+    if (draft.prompt) $("prompt").value = draft.prompt;
+    if (draft.secs) secs = draft.secs;
+    if (draft.tier) tier = draft.tier;
+  }
+  draftReady = true;
+  if (state) render();
 }
 
 // ---------- 放图 ----------
@@ -130,6 +169,7 @@ function setPicked(next) {
   }
   drawCrop();
   drawEstimate();
+  keepDraft();
 }
 
 function drawCrop() {
@@ -145,8 +185,7 @@ function drawCrop() {
   keep.style.setProperty("--cut-x", `${cutX * 100}%`);
   keep.style.setProperty("--cut-y", `${cutY * 100}%`);
   const kind = want > 1.05 ? "横屏" : want < 0.95 ? "竖屏" : "方形";
-  const label = usingApi() ? "首帧裁切" : `做成${kind}视频`;
-  const text = `${label}，${shape.width}×${shape.height}${Math.max(cutX, cutY) > 0.01 ? "，变暗的边会被裁掉" : "，整张都用上"}`;
+  const text = `首帧按${kind}画面使用${Math.max(cutX, cutY) > 0.01 ? "，变暗的边会被裁掉" : "，整张都用上"}。成片尺寸以所选模型为准`;
   if ($("crop").textContent !== text) $("crop").textContent = text;
 }
 
@@ -200,6 +239,7 @@ function drawRefs() {
   $("ref-note").hidden = !refs.length;
   $("ref-note").textContent = refs.length ? `${refs.length}/${refMax()} 张。要求里可以写「参考图1」来指定哪张` : "";
   drawEstimate();
+  keepDraft();
 }
 
 function drawAssistant() {
@@ -232,6 +272,7 @@ function put(text) {        // 走输入法那条路，填错了可以 Ctrl+Z �
     draftVersion++;
   }
   tally(box, $("tally"));
+  keepDraft();
 }
 
 function addPart(text) {
@@ -240,19 +281,13 @@ function addPart(text) {
   put(now ? `${now.replace(/[，。,.；;、\s]+$/, "")}，${text}。` : `${text}。`);
 }
 
-// ---------- 画质和预计时间 ----------
+// ---------- 画质和出片方式 ----------
 
 function useTier(id) {
-  chosen = true;
   tier = id;
   drawEstimate();
   drawCrop();
-}
-
-function ease() {           // 人多时先选快速，只替用户选一次；人少了也不跳回去
-  if (chosen || eased || busy || engine || state.queue.suggest !== "fast" || !state.tiers.some((t) => t.id === "fast")) return;
-  eased = tier !== "fast";
-  tier = "fast";
+  keepDraft();
 }
 
 function drawEngines() {
@@ -282,14 +317,14 @@ function drawEstimate() {
   else if (refs.length) $("ref-note").textContent = refs.length + "/" + refMax() + " 张。要求里可用「参考图1」指定图片。";
   routeNotice($("offline"), misses > 1);
   const ratio = picked ? picked.ratio : 16 / 9;
-  drawOptions($("lengths"), $("sizes"), drawEstimate);
-  drawModes(ratio, refs.length, 1, useTier, eased && !chosen, misses > 1);
-  if (!busy) {
+  drawOptions($("lengths"), $("sizes"), () => { drawEstimate(); keepDraft(); });
+  drawModes(ratio, useTier);
+  if (!busy && !$("submit").disarm) {
     $("submit").disabled = misses > 1 || !canSubmit() || refs.length > refMax();
     $("submit").textContent = goText();
   }
   if (!validEngine(engine)) {
-    $("estimate").replaceChildren(el("a", { href: "/my-config", textContent: "选择出片方式" }));
+    $("estimate").replaceChildren(el("a", { href: "/my-config", textContent: channelList().length ? "请选择视频模型" : "还没有可用的视频模型，先去配置" }));
     return;
   }
   const note = misses > 1 ? "" : generationNote(ratio);
@@ -311,7 +346,7 @@ function button(text, action, { main, name, oops, ask } = {}) {
 }
 
 function reveal(id) {       // 让刚排上的那条进到视线里
-  const node = document.querySelector(`#run [data-id="${CSS.escape(id)}"], #queue [data-id="${CSS.escape(id)}"]`);
+  const node = document.querySelector(`#run [data-id="${CSS.escape(id)}"]`);
   if (!node) return;
   if (narrow()) glide($("live"));
   else scrollTo({ top: 0, behavior: calmly() ? "auto" : "smooth" });
@@ -333,6 +368,14 @@ async function again(job) {
   reveal(made.id);
 }
 
+async function refetch(job) {      // 用原任务号再取一次成片，不另外下单
+  await send(`/api/jobs/${job.id}/refetch`);
+  submitted.set(job.id, null);
+  $("view").close();
+  await poll();
+  reveal(job.id);
+}
+
 async function erase(job) {
   const all = works(), i = all.findIndex((j) => j.id === job.id), next = all[i + 1] || all[i - 1];
   await send(`/api/jobs/${job.id}/delete`);
@@ -346,8 +389,7 @@ async function revise(job, text = job.prompt) {
   let img;
   try { img = await loadImage(url); } catch { throw new Error("原来的图片已经不在了，请重新上传。"); }
   const old = await refsOf(job);
-  chosen = true;            // 照原来那条的画质来
-  tier = job.tier;
+  tier = job.tier;          // 照原来那条的画质来
   secs = canDo(job.seconds);
   say("");
   setPicked({ url, ratio: img.naturalWidth / img.naturalHeight, from: job.id });
@@ -403,40 +445,34 @@ function drawSpotlight(next = false) {
   $("idle-cover").ariaLabel = title;
   $("idle-cover").onclick = open;
   $("idle-image").src = job ? media(job, "frame") : sample.dataset.src;
+  $("idle-cover").classList.toggle("sample", !job);
   $("idle-duration").textContent = !job ? "示例图片" : validDuration(job.actual_seconds) ?
     clipTime(job.actual_seconds) : `设定 ${job.seconds} 秒`;
   $("idle-meta").textContent = job ? [job.out_label || job.resolution || job.tier_label, madeAt(job)].filter(Boolean).join("  ·  ") :
     sample.querySelector("img").alt;
-  $("idle-words").textContent = job ? job.prompt : sample.nextElementSibling.textContent;
+  $("idle-words").textContent = job ? brief(job.prompt) : sample.nextElementSibling.textContent;
   $("idle-actions").replaceChildren(button(title, open, { name: job ? "film" : "image" }));
   if (job) $("idle-actions").append(button("改一改", () => revise(job), { name: "edit" }));
 }
 $("idle-next").onclick = () => drawSpotlight(true);
 
-// ---------- 正在做和排队 ----------
+// ---------- 正在做 ----------
 
-const stalled = (job) => misses > 1 || (!job.channel && !state.online && !job.hold);     // 接口任务不管显卡在不在
+const stalled = () => misses > 1;
 
 function drawLive() {
   const running = state.jobs.filter((j) => j.status === "running");
-  const queued = state.jobs.filter((j) => j.status === "queued").sort((a, b) => a.ahead - b.ahead);
-  $("live").hidden = !running.length && !queued.length;
-  $("live-title").textContent = running.length ? "正在做" : "排队中";
-  $("live-count").textContent = running.length ? (queued.length ? `${queued.every((j) => j.mine) ? "你" : "后面"}还有 ${queued.length} 条在排队` : "") : `${queued.length} 条`;
-  $("turns").hidden = state.use_gpu === false || !queued.length;
-  const turns = "大家一人一条轮着来" + (queued.some((j) => !j.hold) ? "，有人加入时时间会变。" : "。");
-  if ($("turns").textContent !== turns) $("turns").textContent = turns;
+  $("live").hidden = !running.length;
+  $("live-count").textContent = running.length > 1 ? `${running.length} 条` : "";
   sync($("run"), running, buildRun);
-  sync($("queue"), queued, buildWait);
   running.forEach((job, i) => drawRun($("run").children[i], job));
-  queued.forEach((job, i) => drawWait($("queue").children[i], job));
 }
 
-const spec = (job) => `${job.mine ? "" : `${job.owner}，`}${job.channel_name ? `${job.channel_name}，` : ""}${job.tier_label} ${job.out_label || `${job.width}×${job.height}`}，${job.seconds} 秒${job.refs ? `，参考图 ${job.refs} 张` : ""}`;
+const spec = (job) => `${job.mine ? "" : `${job.owner}，`}${job.channel_name ? `${job.channel_name}，` : ""}${job.out_label || job.tier_label}，${job.seconds} 秒${job.refs ? `，参考图 ${job.refs} 张` : ""}`;
 
 function buildRun(job) {
   const src = media(job, "frame"), oops = el("p", { className: "oops", role: "alert" });
-  const quit = button("取消制作", async () => { await send(`/api/jobs/${job.id}/cancel`); await poll(); }, { oops, ask: () => quitAsk(state.jobs.find((j) => j.id === job.id) || job) });
+  const quit = button("取消制作", async () => { await send(`/api/jobs/${job.id}/cancel`); await poll(); }, { oops, ask: "确定取消？" });
   const lit = el("div", { className: "fit lit" }, el("img", { className: "dim", src, alt: "" }),
     el("img", { className: "color", src, alt: "" }), el("div", { className: "beam" }));
   const node = el("article", { className: "run" }, lit,
@@ -446,84 +482,62 @@ function buildRun(job) {
   node.style.setProperty("--ratio", job.width / job.height);
   const ruler = node.querySelector(".ruler");
   for (const [name, value] of [["role", "progressbar"], ["aria-label", "生成进度"], ["aria-valuemin", "0"], ["aria-valuemax", "100"]]) ruler.setAttribute(name, value);
-  for (const n of [lit, ruler]) n.style.setProperty("--done", (job.step / job.steps) * 100);
+  for (const n of [lit, ruler]) n.style.setProperty("--done", job.step || 0);
   return node;
+}
+
+function waited(job) {
+  const s = Math.round(Date.now() / 1000 - job.created);
+  return s > 4 && s < 86400 ? `已经等了 ${span(s, true)}。` : "";
 }
 
 function drawRun(node, job) {
   const [label, big, meta] = [".label", ".big", ".meta"].map((s) => node.querySelector(s));
-  const wait = Math.max(1, left(job.remaining_s || 0));
+  const wait = job.remaining_s ? Math.max(1, left(job.remaining_s)) : 0;
   node.querySelector(".foot button").hidden = !!job.stopping || !!job.sent;
-  if (job.stopping && !stalled(job)) {
-    label.textContent = "不做这条了";
-    big.textContent = "正在取消";
-    meta.textContent = job.channel ? "这边不再等了，对方可能照样扣费" : !state.me.admin ? "停下手里这一步就好，不占每天的条数" : "显卡停下手里这一步就好，不占每天的条数";
-  } else if (stalled(job)) {
+  const locked = "已经发给服务商，不能取消；离开页面也会继续";
+  if (stalled()) {
     label.textContent = "暂时收不到进度";
     big.textContent = "稍等";
     meta.textContent = "恢复后会自动接着显示";
-  } else if (!job.remaining_s) {      // 接口比平时慢，又没报进度，不编一个时间
-    label.textContent = "正在生成中";
-    big.textContent = "请稍后";
-    meta.textContent = job.sent ? "已经提交，不能中断，离开页面也会做完" : "正在生成中，请稍后";
+  } else if (job.stopping) {
+    label.textContent = "不做这条了";
+    big.textContent = "正在取消";
+    meta.textContent = "还没发给服务商，不会扣费";
+  } else if (job.phase === "fetching") {
+    label.textContent = "服务商已经做好";
+    big.textContent = "正在下载";
+    meta.textContent = "取到本站后就能看";
+  } else if (!wait) {       // 没有以往记录或比平时慢，不编一个时间，只报进度和已经等了多久
+    label.textContent = job.sent ? "服务商生成中" : "正在提交";
+    if (job.step) big.replaceChildren(String(job.step), el("small", { textContent: "%" }));
+    else big.textContent = job.sent ? "已开始" : "请稍候";
+    meta.textContent = job.sent ? `${waited(job)}${locked}` : "图片和要求马上发出";
   } else {
-    const waiting = job.phase === "waiting_gpu";
-    label.textContent = waiting && state.me.admin ? "正在等显卡，拿到后还要约" : "还要约";
+    label.textContent = "预计还要";
     big.replaceChildren(...figures(wait, wait < 600));
-    meta.textContent = waiting && state.me.admin ? "一有空位就自动开始" : `大概 ${clock(Date.now() + wait * 1000)} 做好`;
+    meta.textContent = `${waited(job)}${job.sent ? locked : ""}`;
   }
 
   const lit = node.querySelector(".lit"), ruler = node.querySelector(".ruler");
-  const percent = Math.round((job.step / job.steps) * 100);
-  lit.classList.toggle("idle", !job.step);
+  const percent = job.step || 0;
+  lit.classList.toggle("idle", !percent);
   ruler.setAttribute("aria-valuenow", percent);
-  if (node.dataset.step !== String(job.step)) {
-    node.dataset.step = job.step;
-    // 光束和帧尺匀速走向下一步该到的位置，不是一跳一跳的；换显卡重来时退回 0
-    const pace = job.step ? `${Math.min(30, Math.max(0.4, wait / (job.steps - job.step + 1)))}s` : "0s";
-    for (const n of [lit, ruler]) {
-      n.style.setProperty("--pace", pace);
-      n.style.setProperty("--done", job.step ? Math.min(100, ((job.step + 1) / job.steps) * 100) : 0);
-    }
+  for (const n of [lit, ruler]) {
+    n.style.setProperty("--pace", percent ? "2.5s" : "0s");
+    n.style.setProperty("--done", percent);
   }
+  const at = API_STEPS.findIndex(([k]) => k === (job.phase === "preparing" && job.sent ? "remote" : job.phase));
   const list = node.querySelector(".phases");
-  if (job.phase === "loading") list.dataset.cold = "yes";
-  const rows = job.channel ? API_STEPS.map((r) => [...r]) : [...(job.boot || job.phase === "waiting_gpu" ? [["waiting_gpu", state.me.admin ? "等显卡空出来" : "等开始"], ["booting", state.me.admin ? "显卡开机" : "正在准备"]] : []),
-    list.dataset.cold || job.boot ? ["loading", "加载模型"] : ["preparing", "准备画面"],
-    ["sampling", "画出每一帧"], ["finishing", "合成画面和声音"]];
-  if (job.phase === "fetching") rows.at(-1)[1] = "取回成片";
-  const at = rows.findIndex(([k]) => k === (job.phase === "fetching" && !job.channel ? "finishing" : job.phase));
-  const key = `${rows.map((r) => r[1]).join()} ${at}`;
-  if (list.dataset.key !== key) {
-    list.dataset.key = key;
-    list.replaceChildren(...rows.map(([k, text], i) => {
-      const row = el("li", { className: i < at ? "past" : i === at ? "now" : "" }, ...(i < at ? [icon("check")] : []), text, ...(k === "sampling" || k === "remote" ? [el("b")] : []));
+  if (list.dataset.key !== String(at)) {
+    list.dataset.key = String(at);
+    list.replaceChildren(...API_STEPS.map(([k, text], i) => {
+      const row = el("li", { className: i < at ? "past" : i === at ? "now" : "" }, ...(i < at ? [icon("check")] : []), text, ...(k === "remote" ? [el("b")] : []));
       if (i === at) row.setAttribute("aria-current", "step");
       return row;
     }));
   }
-  list.querySelector("b").textContent = percent && (job.phase === "sampling" || job.phase === "remote") ? `${percent}%` : "";
-}
-
-function buildWait(job) {
-  const oops = el("p", { className: "oops", role: "alert" });
-  const quit = button("取消", async () => { await send(`/api/jobs/${job.id}/cancel`); await poll(); }, { oops });
-  quit.ariaLabel = quit.title = "取消这条";
-  return el("article", { className: "wait" },
-    el("div", { className: "pic" }, el("img", { src: media(job, "frame"), alt: "" })),
-    el("div", {}, el("strong"), el("p", { textContent: job.prompt, title: job.prompt }), el("p", { className: "meta" })),
-    quit, oops);
-}
-
-function drawWait(node, job) {
-  const turn = Math.max(0, left(job.wait_s || 0)), done = Math.max(1, left(job.remaining_s || 0));
-  const at = (seconds) => clock(Date.now() + seconds * 1000);
-  const ahead = job.ahead ? `前面还有 ${job.ahead} 条` : "";
-  const [title, note] = job.error && job.status === "queued" ? ["不会再做", job.error] : stalled(job) ? ["暂时收不到进度", "恢复后会自动接着显示"] :
-    job.hold ? [[(state.me.admin ? HOLD[job.hold].short : "等开始"), ahead].filter(Boolean).join("，"), state.me.admin ? HOLD[job.hold].why : "现在还不能开始，排上以后会自动做"] :
-      [ahead || (turn > 20 ? "下一条就是" : "马上开始"), `${turn > 20 ? `大约 ${at(turn)} 轮到，` : ""}${at(done)} 左右做好`];
-  node.querySelector("strong").textContent = title;
-  node.querySelector(".meta").textContent = `${note}。${spec(job)}`;
+  list.querySelector("b").textContent = percent && job.phase === "remote" ? `${percent}%` : "";
 }
 
 function figures(seconds, exact) {      // 数字大、单位小
@@ -550,7 +564,8 @@ $("page-next").onclick = () => flipPage(1);
 function drawWall() {
   const wall = $("wall"), all = works();
   const { page, pages, total } = state.gallery;
-  $("count").textContent = `${total} 条`;
+  $("count").textContent = query ? `找到 ${total} 条` : `${total} 条`;
+  $("works-none").hidden = !query || !!total;
   $("pager").hidden = pages < 2;
   $("page-prev").disabled = page === 1;
   $("page-next").disabled = page === pages;
@@ -559,14 +574,14 @@ function drawWall() {
   sync(wall, all, tile);
   all.forEach((job, i) => {
     const node = wall.children[i], tag = node.querySelector(".tag");
-    const mark = job.status === "failed" ? "没做成" : !job.video ? "文件已不在" : job.silent ? "没声音" : fresh.has(job.id) ? "刚做好" : "";
+    const mark = job.status === "failed" ? (job.refetch ? "没取到" : "没做成") : !job.video ? "文件已不在" : job.silent ? "没声音" : fresh.has(job.id) ? "刚做好" : "";
     node.classList.toggle("fresh", mark === "刚做好");
     tag.textContent = mark;
     tag.hidden = !mark;
   });
   // 作品少时在列表下方补上同一张图的新写法。
   const seed = all.find((j) => j.status === "done" && j.mine);
-  const spare = !!seed && total < 4;
+  const spare = !!seed && total < 4 && !query;
   const card = wall.querySelector(".retake");
   if (card && (!spare || card.dataset.from !== seed.id)) card.remove();
   if (spare && !wall.querySelector(".retake")) wall.append(retake(seed));
@@ -583,15 +598,16 @@ function retake(job) {
 }
 
 function tile(job) {
-  const open = el("button", { type: "button", className: "open", ariaLabel: `打开：${job.prompt.slice(0, 60)}` },
+  const open = el("button", { type: "button", className: "open", ariaLabel: `打开：${brief(job.prompt).slice(0, 60)}` },
     el("img", { src: media(job, "frame"), alt: "", loading: "lazy" }));
   open.addEventListener("click", () => look(job.id));
-  const redo = el("button", { type: "button", ariaLabel: job.status === "failed" ? "重试" : "再来一条", title: job.status === "failed" ? "重试" : "再来一条" }, icon("again"));
+  const what = job.refetch ? "重新取片（不另扣费）" : job.status === "failed" ? "重试（重新计费）" : "再来一条（另外计费）";
+  const redo = el("button", { type: "button", ariaLabel: what, title: what }, icon(job.refetch ? "down" : "again"));
   redo.addEventListener("click", async () => {
-    if (!sure(redo, job.status === "failed" ? "确定重试？" : "确定再做一条？")) return;
+    if (!job.refetch && !sure(redo, job.status === "failed" ? "重新计费，重试？" : "另外计费，再做？")) return;
     redo.disabled = true;
     say("");
-    try { await again(job); } catch (e) { say(e.message); }
+    try { await (job.refetch ? refetch(job) : again(job)); } catch (e) { say(e.message); }
     redo.disabled = false;
   });
   const bin = el("button", { type: "button", className: "bin", ariaLabel: "删除", title: "删除" }, icon("bin"));
@@ -606,9 +622,9 @@ function tile(job) {
   const frame = el("div", { className: "frame" }, open, over, el("span", { className: "tag" }));
   const playable = job.status === "done" && job.video;
   const node = el("article", { className: `tile${playable ? "" : " pale"}${job.status === "failed" ? " failed" : ""}` }, frame,
-    el("div", { className: "cap" }, el("p", { textContent: job.prompt, title: job.prompt }),
+    el("div", { className: "cap" }, el("p", { textContent: brief(job.prompt), title: job.prompt }),
       el("p", job.status === "failed" ? { textContent: job.error || "没做成", title: job.error || "" } :
-        { textContent: `${job.mine ? "" : `${job.owner}，`}${madeAt(job)}，${job.tier_label} ${validDuration(job.actual_seconds) ? clipTime(job.actual_seconds) : `设定 ${job.seconds} 秒`}` })));
+        { textContent: [!job.mine && job.owner, madeAt(job), job.out_label || job.tier_label, validDuration(job.actual_seconds) ? clipTime(job.actual_seconds) : `设定 ${job.seconds} 秒`].filter(Boolean).join(" · ") })));
   node.style.setProperty("--ratio", job.width / job.height);
   if (playable) {
     const ruler = el("div", { className: "ruler" });
@@ -659,7 +675,7 @@ function drawView(wait = false) {
   buildView(job, wait);
   const from = Math.max(0, Math.min(i - 2, all.length - 6));
   $("near").replaceChildren(...(all.length < 2 ? [] : all.slice(from, from + 6)).map((j) => {
-    const node = el("button", { type: "button", ariaLabel: `看：${j.prompt.slice(0, 40)}`, title: j.prompt, className: j.status === "done" && j.video ? "" : "pale" }, el("img", { src: media(j, "frame"), alt: "" }));
+    const node = el("button", { type: "button", ariaLabel: `看：${brief(j.prompt).slice(0, 40)}`, title: j.prompt, className: j.status === "done" && j.video ? "" : "pale" }, el("img", { src: media(j, "frame"), alt: "" }));
     if (j === job) node.setAttribute("aria-current", "true");
     node.addEventListener("click", () => look(j.id));
     return node;
@@ -683,11 +699,16 @@ function buildView(job, wait) {
       if (validDuration(video.duration)) actual.textContent = clipTime(video.duration);
     });
   }
-  const facts = [["画质", job.tier_label], ["尺寸", `${job.width}×${job.height}`],
+  const size = el("span", { textContent: "读取中" });
+  if (playable) {
+    const video = show.querySelector("video");
+    video.addEventListener("loadedmetadata", () => { if (video.videoWidth) size.textContent = `${video.videoWidth}×${video.videoHeight}`; });
+  }
+  const facts = [["输出", job.out_label || job.tier_label], ["实际尺寸", playable && size],
     ["设定时长", clipTime(job.seconds)], ["实际时长", playable && actual],
     ["生成耗时", job.took_s != null && span(job.took_s, true)], ["提交时间", madeAt(job)],
     ["谁做的", !job.mine && job.owner]].filter(([, v]) => v);
-  if (job.refs) facts.splice(2, 0, ["参考图", el("span", { className: "used" }, ...Array.from({ length: job.refs }, (_, i) =>
+  if (job.refs) facts.splice(Math.min(2, facts.length), 0, ["参考图", el("span", { className: "used" }, ...Array.from({ length: job.refs }, (_, i) =>
     el("img", { src: media(job, `ref/${i + 1}`), alt: `参考图${i + 1}`, title: `参考图${i + 1}` })))]);
   const acts = el("div", { className: "acts" });
   if (playable && job.mine) {
@@ -706,7 +727,9 @@ function buildView(job, wait) {
     acts.append(star);
   }
   if (playable) acts.append(el("a", { className: "main", href: media(job, "video") + "?download=1", download: job.filename }, icon("down"), "下载视频"));
-  acts.append(button(failed ? "重试" : "再来一条", () => again(job), { main: failed, name: "again", oops, ask: failed ? "" : "确定再做一条？" }),
+  if (job.refetch) acts.append(button("重新取片（不另扣费）", () => refetch(job), { main: true, name: "down", oops }));
+  acts.append(button(failed ? "重新生成" : "再来一条", () => again(job), { main: failed && !job.refetch, name: "again", oops,
+    ask: failed ? "会重新下单并计费，确定？" : "会另外计费，确定再做？" }),
     button("改一改", () => revise(job), { name: "edit", oops }), button("删除", () => erase(job), { name: "bin", oops, ask: "删了找不回来，确定删除？" }));
   acts.lastChild.className = "quiet";
   if (failed) oops.textContent = job.error || "";
@@ -757,6 +780,7 @@ function showCompleted() {
     if (version === draftVersion) {
       $("prompt").value = "";
       tally($("prompt"), $("tally"));
+      keepDraft();
     }
     preview ??= job.id;
   }
@@ -771,24 +795,23 @@ function render(wait = false) {
   if (!state) return routeNotice($("offline"), misses > 1);
   syncEngine();
   $("me").textContent = state.me.name;
+  markAdmin();
   drawAssistant();
   Pictures.sync();
-  const { used, limit } = state.today;
-  $("today").textContent = limit === null ? `今天做了 ${used} 条` : `今天还能做 ${Math.max(0, limit - used)} 条`;
+  showToday($("today"));
   tally($("prompt"), $("tally"));
 
   for (const job of state.jobs) if (doing?.has(job.id) && job.status === "done") fresh.add(job.id);
 
-  ease();
   drawEstimate();
   drawCrop();
   drawLive();
   drawSpotlight();
   drawWall();
   drawView(wait);
-  const all = works(), empty = !state.jobs.length;
-  $("works").hidden = !all.length;
-  $("guide").hidden = state.gallery.total > 3;
+  const all = works(), empty = !state.jobs.length && !state.gallery.all;
+  $("works").hidden = !state.gallery.all;
+  $("guide").hidden = state.gallery.all > 3;
   $("hello").hidden = !empty;
   const showExamples = !empty && (!$("live").hidden || all.some((j) => j.status === "done" && j.video));
   $("more").hidden = $("examples").hidden = !showExamples;
@@ -796,11 +819,11 @@ function render(wait = false) {
   showCompleted();
   doing = new Set(state.jobs.filter(active).map((j) => j.id));
 
-  const running = state.jobs.find((j) => j.mine && j.status === "running") || state.jobs.find((j) => j.mine && active(j));
+  const running = state.jobs.find((j) => j.mine && active(j));
   const ended = watching && !running && state.jobs.find((j) => j.id === watching);
   if (running) {
     watching = running.id;
-    document.title = running.status === "queued" ? "排队中" : running.step ? `${Math.round((running.step / running.steps) * 100)}% 生成中` : "准备中";
+    document.title = running.phase === "fetching" ? "正在取片" : running.step ? `${running.step}% 生成中` : "生成中";
   } else if (ended) {
     document.title = ended.status === "done" ? "做好了 - 无界画布" : "没做成 - 无界画布";
     if (!document.hidden) watching = "";
@@ -818,6 +841,10 @@ $("composer").addEventListener("submit", async (event) => {
   if (!picked) { say("请先放一张图。"); return $("slot").focus(); }
   if (!prompt) { say("请写一句想让它怎么动。"); return $("prompt").focus(); }
   if (!tally($("prompt"), $("tally"))) return $("prompt").focus();
+  // 同样的内容还在做，多半是手滑又点了一次
+  const mark = JSON.stringify([version, picked.url, secs, pickedSize(), tier, engine]);
+  if (lastOrder?.mark === mark && state.jobs.some((j) => j.id === lastOrder.id && active(j)) &&
+    !sure($("submit"), "同样的正在做，再做一条？")) return;
   const form = new FormData();
   if (picked.asset) form.append("from_asset", picked.asset);
   else if (picked.from) form.append("from_job", picked.from);
@@ -836,6 +863,7 @@ $("composer").addEventListener("submit", async (event) => {
       go.textContent = part < 1 ? `上传 ${Math.round(part * 100)}%` : "正在提交";
     });
     submitted.set(made.id, version);
+    lastOrder = { mark, id: made.id };
     await poll();
     reveal(made.id);
   } catch (e) {
@@ -846,12 +874,15 @@ $("composer").addEventListener("submit", async (event) => {
   go.textContent = goText();
 });
 
-$("modes").addEventListener("click", (e) => {       // 点了本来就选着的那档，也算自己选过
-  if (e.target.closest(".tier")) chosen = true;
-});
 $("prompt").addEventListener("input", () => {
   draftVersion++;
   tally($("prompt"), $("tally"));
+  keepDraft();
+});
+let searchTimer = 0;
+$("works-search").addEventListener("input", () => {
+  clearTimeout(searchTimer);
+  searchTimer = setTimeout(() => { query = $("works-search").value.trim(); poll({ page: 1, focus: "" }); }, 300);
 });
 $("slot").addEventListener("click", () => $("file").click());
 $("drop").addEventListener("click", () => { setPicked(null); $("slot").focus(); });
@@ -950,8 +981,8 @@ addEventListener("keydown", (e) => {
   next.focus();
 });
 $("logout").addEventListener("click", async () => {
-  try { await send("/api/logout"); location.replace("/login"); } catch (e) { say(e.message); }
+  try { await signOut(); } catch (e) { say(e.message); }
 });
 document.addEventListener("visibilitychange", () => { if (!document.hidden) poll(); });
-setInterval(() => { if (state && !document.hidden && state.jobs.some(active)) { drawLive(); drawEstimate(); } }, 1000);
-poll();
+setInterval(() => { if (state && !document.hidden && state.jobs.some(active)) drawLive(); }, 1000);
+poll().then(() => { if (state) restoreDraft(); });

@@ -155,7 +155,7 @@ $("registration").onchange = async (event) => {
   }
 };
 $("logout").onclick = async () => {
-  try { await send("/api/logout"); location.replace("/login"); } catch (err) { feedback(err.message, true); }
+  try { await signOut(); } catch (err) { feedback(err.message, true); }
 };
 
 async function init() {

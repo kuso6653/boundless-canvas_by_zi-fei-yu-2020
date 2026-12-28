@@ -73,3 +73,6 @@ html:has(.ct[open]) { overflow: hidden; }
   .ct .calm, .ct .main { padding-inline: 12px; }
   .ct .ct-note { max-width: 100%; }
 }
+
+#materials .danger { color: var(--bad); }
+#materials .danger.armed { background: var(--light-wash); font-weight: 600; }

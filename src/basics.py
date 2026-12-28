@@ -18,7 +18,10 @@ class Fail(Exception):
 
 def write_json(path, data):
     tmp = path.with_name(path.name + ".tmp")
-    tmp.write_text(json.dumps(data, ensure_ascii=False), encoding="utf-8")
+    with open(tmp, "w", encoding="utf-8") as f:
+        f.write(json.dumps(data, ensure_ascii=False))
+        f.flush()
+        os.fsync(f.fileno())        # 断电时不留下半截文件
     os.replace(tmp, path)
 
 

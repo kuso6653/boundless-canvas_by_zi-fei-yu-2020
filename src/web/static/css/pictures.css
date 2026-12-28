@@ -65,3 +65,10 @@ html:has(#picture-view[open]) { overflow: hidden; }
 
 .picture-import { display: flex; align-items: center; gap: 14px; margin-top: 16px; }
 .picture-import button { min-height: 40px; font-size: var(--t-s); color: var(--ring); }
+
+.picture-actions .danger { color: var(--bad); }
+.picture-actions .danger.armed { background: var(--light-wash); font-weight: 600; }
+.picture-actions .danger { grid-column: 1 / -1; justify-self: center; }
+.picture-tile.pending { pointer-events: none; }
+.picture-tile.pending .beam { aspect-ratio: 4 / 3; background: linear-gradient(100deg, var(--well) 35%, var(--panel) 50%, var(--well) 65%) 0 0 / 250% 100%; animation: pending 1.8s linear infinite; }
+@keyframes pending { from { background-position: 120% 0; } to { background-position: -60% 0; } }

@@ -191,6 +191,16 @@ class Settings:
             write_json(self.path, {"data": encrypted})
             self.rows = rows
 
+    def rekey(self, old_account, user):
+        """本人改密码后，把个人接口挂到新的登录身份上。管理员重置密码不走这里，仍然清除。"""
+        with self.lock:
+            item = self.rows.get(user.name)
+            if not item or item.get("account") != old_account:
+                return
+            rows = {**self.rows, user.name: {**item, "account": user.credential_hash.hex()}}
+            write_json(self.path, {"data": self.cipher.encrypt(json.dumps(rows).encode()).decode()})
+            self.rows = rows
+
     def for_job(self, job):
         with self.lock:
             settings = self.rows.get(job.owner, {})

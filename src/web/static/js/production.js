@@ -12,7 +12,7 @@
   const num = (i) => String(i).padStart(2, "0");
   const option = (id, text) => el("option", { value: id, textContent: text });
   const opNames = { text: "优化图片提示词", image: "生成首帧", video: "生成视频" };
-  const states = { skip: "跳过", pending: "待派发", sending: "提交中", running: "制作中", done: "完成",
+  const states = { skip: "跳过", pending: "排队待发", sending: "提交中", running: "制作中", done: "完成",
     waiting: "等待衔接", cancelled: "已取消", failed: "失败", unknown: "待核实" };
   let bid, draft, busy = false, timer, screen = 0, selected, operation, tails;
   const close = () => dialog.close();
@@ -25,10 +25,11 @@
       busy = true;
       content.inert = footer.inert = $("pr-close").disabled = true;
       const old = button.textContent;
-      button.textContent = "处理中…";
+      const stop = ticking(button, id === "pr-ai" ? "AI 正在写，" : "处理中，");
       try { await fn(); }
       catch (e) { showError(e); }
       finally {
+        stop();
         busy = content.inert = footer.inert = $("pr-close").disabled = false;
         button.textContent = old;
       }
@@ -108,7 +109,7 @@
     picker.id = "pr-model";
     const rail = group("pr-rail", ...pages.map((title, i) =>
       group(i === step ? "current" : "", el("b", {}, num(i + 1)), title)),
-      label("文字模型", picker), note(d.id ? "点击 AI 按钮才会调用所选接口。" + modelFee(models.find((m) => m.id === d.id)) : "可全程手工填写。"),
+      label("文字模型", picker), note(d.id ? "点带 AI 的按钮才会调用模型，" + payNote(models.find((m) => m.id === d.id)) + "。" : "可全程手工填写。"),
       btn("清空草稿", () => { if (confirm("清空当前标签页里的剧本草稿？")) openScript("idea", true); }, "quiet"));
     const body = group("pr-page");
     const nav = (i) => { d.step = i; scriptPage(); };
@@ -119,7 +120,7 @@
         const result = await send(root() + "/script", { ...d, revision, stage });
         d[stage] = result[stage];
         scriptPage();
-      }, "calm", "pr-ai");
+      }, d[stage].length ? "calm" : "main", "pr-ai");
       node.disabled = !d.id;
       return node;
     };
@@ -250,27 +251,33 @@
     if (!shots.length) throw new Error("请先选择镜头。");
     const plan = await send(root()+"/batches/preview", { rev: await flush(), operation: op,
       shots, tails: dependencies, fallback: Shots.fallback(op), retry });
-    const confirm = btn("确认执行 " + plan.count + " 项", async () => {
+    const confirm = btn("开始" + { text: `优化 ${plan.count} 条提示词`, image: `生成 ${plan.count} 张图片`, video: `生成 ${plan.count} 条视频` }[op], async () => {
       await send(root()+"/batches/confirm", { id: plan.id });
       await historyPage(plan.id);
     }, "main", "pr-confirm");
     confirm.disabled = !plan.count;
-    show("核对生成计划", opNames[op], report(plan), btn("返回", () => retry ? historyPage(retry) : range()),
-      note("计划 10 分钟内有效 · 失败不影响独立镜头"), confirm);
+    show("核对生成计划", opNames[op], report(plan, true), btn("返回", () => retry ? historyPage(retry) : range()),
+      note("请在 10 分钟内确认。按镜头顺序发出，同时最多 3 项"), confirm);
   }
-  function report(plan) {
-    const costs = Object.entries(plan.scale ? plan.known : {}).map(([k,v]) => k + " " + v / plan.scale);
-    if (plan.unknown) costs.push(plan.unknown + " 项费用未知");
-    const body = group("pr-page", group("pr-summary", el("strong", {}, plan.count+" 项 · 涉及 "+plan.seconds+" 秒"),
-      el("span", {}, costs.length ? "预估 · " + costs.join(" / ") : "站内额度，无外部费用")));
+  function report(plan, preview = false) {
+    const costs = Object.entries(plan.scale ? plan.known : {}).map(([k,v]) => k.replace("共享接口 · ", "站点承担 ").replace("个人接口 · ", "从你的账户扣 ") + " " + v / plan.scale);
+    const models = plan.items.filter((i) => i.model && i.status !== "skip").map((i) => i.model);
+    const mine = models.filter((m) => m.cost == null && m.payer === "个人接口").length;
+    if (mine) costs.push(mine + " 项从你的账户扣费，未填单价");
+    if (models.some((m) => m.cost == null && m.payer !== "个人接口")) costs.push("费用由站点承担");
+    const amount = plan.count + ({ text: " 条提示词", image: " 张图片" }[plan.operation] || ` 条视频 · 共 ${plan.seconds} 秒`);
+    const body = group("pr-page", group("pr-summary", el("strong", {}, amount),
+      el("span", {}, plan.count ? costs.join(" / ") : "没有要执行的项目")));
     for (const item of plan.items) {
       const model = item.model;
-      const details = el("details", {}, el("summary", {}, num(item.number) + "  " + (item.name || "未命名") + " · " + item.seconds + " 秒"),
+      const details = el("details", {}, el("summary", {}, num(item.number) + "  " + (item.name || "未命名") + (plan.operation === "video" ? " · " + item.seconds + " 秒" : "")),
         note(item.prompt || item.reason));
-      const status = el("strong", { className: "pr-" + item.status }, item.collected ? "已收取" : item.retried ? "已重试" : states[item.status]);
-      const node = group("pr-entry", line(details, status));
-      if (model) node.append(note([model.payer, Shots.modelName(model), model.cost == null ? "费用未知" : model.id === "gpu" ? "站内额度" : "预估 " + model.currency + " " + model.cost/plan.scale,
-        model.reference && model.cost == null ? "内置参考价 US$" + [...new Set(model.reference)].join("–") + "，非实际报价" : "",
+      const status = el("strong", { className: "pr-" + item.status }, preview && item.status === "pending" ? "将生成" :
+        item.collected ? "已收取" : item.retried ? "已重试" : states[item.status]);
+      const cover = item.status !== "done" ? "" : item.asset ? "/api/assets/" + item.asset : item.job ? media({ id: item.job }, "frame") : "";
+      const node = group("pr-entry", line(...(cover ? [el("img", { className: "pr-cover", src: cover, alt: "" })] : []), details, status));
+      if (model) node.append(note([model.payer, Shots.modelName(model), model.cost == null ? "" : "预估 " + model.currency + " " + model.cost/plan.scale,
+        model.reference && model.cost == null && (model.payer === "个人接口" || state.me.admin) ? "内置参考价 US$" + [...new Set(model.reference)].join("–") + "，非实际报价" : "",
         item.depends ? "接前镜尾帧" : ""].filter(Boolean).join(" · ")));
       if (item.reason) node.append(note(item.reason));
       if (item.text) node.append(el("p", {}, item.text));
@@ -290,21 +297,30 @@
     body.prepend(menu);
     const actions = [btn("新计划", () => range(true))];
     const items = plan.items;
-    const act = async (action) => {
-      await send(root()+"/batches/"+action, { id: plan.id, rev: await flush() });
-      if (action === "collect") await refresh();
+    // 前一镜已经做好、只差采用的衔接镜头
+    const linked = items.some((i) => i.status === "waiting" && items.some((j) => j.shot === i.depends && j.status === "done" && !j.collected));
+    const act = async (action, adopt = false) => {
+      await send(root()+"/batches/"+action, { id: plan.id, rev: await flush(), adopt });
+      if (action === "collect") {
+        await refresh();
+        // 采用后，等着接尾帧的镜头就能继续了
+        if (adopt && items.some((i) => i.status === "waiting" && items.some((j) => j.shot === i.depends && j.status === "done")))
+          await send(root()+"/batches/resume", { id: plan.id, rev: await flush() });
+      }
       await historyPage(plan.id);
     };
     if (items.some((i) => ["waiting","pending"].includes(i.status))) {
       actions.push(btn("取消未派发", () => act("cancel"), "quiet"));
-      body.append(note("已提交任务仍可能扣费。衔接镜头请先采用前镜视频，再按采用版继续。"));
+      body.append(note(linked ? "「等待衔接」的镜头要用上一镜的尾帧开头。收取并采用后，它会自动接着生成。" :
+        items.some((i) => i.status === "waiting") ? "「等待衔接」的镜头要用上一镜的尾帧开头。上一镜做好并采用后才会开始。" : "取消只对还没发出的镜头有效，已发出的会照常完成并计费。"));
     }
-    if (items.some((i) => i.status === "waiting")) actions.push(btn("按采用版继续", () => act("resume")));
+    if (!linked && items.some((i) => i.status === "waiting") && !items.some((i) => ["pending", "sending", "running"].includes(i.status))) actions.push(btn("上一镜已采用，继续", () => act("resume")));
     const failed = items.filter((i) => i.status === "failed" && !i.retried);
     if (failed.length) actions.push(btn("仅重试失败项", () => preview(plan.operation, failed.map((i) => i.shot),
       failed.filter((i) => i.depends).map((i) => i.shot), plan.id)));
     if (items.some((i) => i.status === "done" && !i.collected)) {
-      actions.push(btn(plan.operation === "text" ? "应用已完成的建议" : "收取到候选", () => act("collect"), "main", "pr-collect"));
+      if (plan.operation === "text") actions.push(btn("应用已完成的建议", () => act("collect"), "main", "pr-collect"));
+      else actions.push(btn("只放进候选", () => act("collect")), btn(linked ? "收取、采用并接着生成" : "收取并采用", () => act("collect", true), "main", "pr-collect"));
     }
     show("批次记录", board.name, body, ...actions);
     if (items.some((i) => ["pending","sending","running"].includes(i.status))) {

@@ -14,7 +14,31 @@ permissions:
   packages: write
 
 jobs:
+  test:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: 运行测试
+        run: |
+          pip install -r requirements.lock pytest httpx
+          python -m pytest tests -q
+      - name: 镜像冒烟检查
+        run: |
+          set -euo pipefail
+          docker build -t canvas-smoke .
+          printf '{"users":[{"name":"admin","password":"smoke-test-password","admin":true}]}' > "$RUNNER_TEMP/config.json"
+          chmod 644 "$RUNNER_TEMP/config.json"
+          docker run -d --name smoke -p 127.0.0.1:18117:18117 \
+            -e H3_INSECURE_COOKIE=1 -v "$RUNNER_TEMP/config.json:/etc/boundless-canvas/config.json:ro" canvas-smoke
+          for _ in $(seq 30); do curl -fsS http://127.0.0.1:18117/health && break; sleep 1; done
+          curl -fsS http://127.0.0.1:18117/health || { docker logs smoke; exit 1; }
+          test "$(docker exec smoke stat -c %u /proc/1)" = 10001 || { docker logs smoke; exit 1; }
+
   release:
+    needs: test
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4

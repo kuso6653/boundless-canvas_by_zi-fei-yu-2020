@@ -39,7 +39,7 @@ def enable_and_connect(w):
 
 
 def test_settings_and_owner_isolation(world):
-    w = world()
+    w = world(stock=False)
     gate = enable_and_connect(w)
     guest, a, b, admin = w.client(), w.client("小明"), w.client("小红"), w.client("管理员")
     assert guest.get("/my-config").headers["location"] == "/login"
@@ -64,8 +64,8 @@ def test_settings_and_owner_isolation(world):
         assert a.post(endpoint, json={"base_url": "https://other.example", "api_key": ""}).status_code == 400
     assert a.post(PATH, json={**CONFIG, "api_key": ""}).status_code == 200
     assert a.post(PATH, json={**CONFIG, "model": "other"}).status_code == 400
-    assert a.post(PATH + "/default", json={"channel": ""}).status_code == 200
-    assert a.get("/api/state").json()["default_channel"] == ""
+    assert a.post(PATH + "/default", json={"channel": ""}).status_code == 400
+    assert a.get("/api/state").json()["default_channel"] == "personal"
     assert b.get("/api/state").json()["default_channel"] is None
     assert a.post(PATH + "/default", json={"channel": "bogus"}).status_code == 400
     assert a.post(PATH + "/delete").status_code == 200
@@ -73,9 +73,8 @@ def test_settings_and_owner_isolation(world):
 
 
 def test_personal_only_six_simultaneous_jobs(world):
-    w = world()
+    w = world(stock=False)
     gate = enable_and_connect(w)
-    w.studio.prefs.set_use_gpu(False)
     a = w.client("小明")
     assert not a.get("/api/state").json()["online"]
     assert a.post(PATH, json=CONFIG).status_code == 200
@@ -93,7 +92,7 @@ def test_personal_only_six_simultaneous_jobs(world):
     try:
         ids = [submit(a, seconds="6", resolution="1080p")] + [submit(a, channel="personal") for _ in range(5)]
         until(lambda: all(w.studio.jobs[i].remote for i in ids))
-        assert not w.studio.queue and len(gate.orders) == 6
+        assert len(gate.orders) == 6
         assert any(order["resolution"] == "1080p" and order["model"] == MODEL for order, _ in gate.orders)
         assert gate.keys[SITE + "/v1/videos/generations"] == "Bearer " + KEY
         assert a.post(PATH + "/delete").status_code == 409
@@ -109,12 +108,12 @@ def test_personal_only_six_simultaneous_jobs(world):
 
 
 def test_personal_persistence(world):
-    w = world()
+    w = world(stock=False)
     enable_and_connect(w)
     a = w.client("小明")
     assert a.post(PATH, json=CONFIG).status_code == 200
     w.studio.stop()
-    restored = world(users=w.users)
+    restored = world(stock=False, users=w.users)
     connect(restored)
     user = restored.client("小明")
     assert user.get("/api/state").json()["default_channel"] == "personal"
@@ -136,7 +135,7 @@ def test_all_addresses_checked_before_connect(monkeypatch):
         personal.PublicHttp().download(SITE, SITE, {})
 
 def test_personal_restore_polls_original_job_only(world):
-    w = world()
+    w = world(stock=False)
     gate = enable_and_connect(w)
     user = w.client("小明")
     assert user.post(PATH, json=CONFIG).status_code == 200
@@ -146,32 +145,17 @@ def test_personal_restore_polls_original_job_only(world):
     until(lambda: w.studio.jobs[jid].remote)
     w.studio.stop()
     pause.set()
-    until(lambda: jid not in w.studio.api_lives)
+    until(lambda: jid not in w.studio.lives)
     assert len(gate.orders) == 1
-    up = world(users=w.users, start=False)
+    up = world(stock=False, users=w.users, start=False)
     resumed = connect(up)
     up.studio.start()
     assert finished(up.client("小明"), jid)["video"]
     assert not resumed.orders and resumed.keys[SITE + "/v1/videos/t-1"] == "Bearer " + KEY
 
 
-def test_personal_works_when_gpu_queue_full(world):
-    from test_gateway import FakeBackend
-    w = world(backend=FakeBackend(hold=True))
-    enable_and_connect(w)
-    w.write(limits={"per_user_queue": 1, "total_queue": 1})
-    w.reload()
-    user = w.client("小明")
-    running = submit(user)
-    until(lambda: w.studio.running == running)
-    queued = submit(user)
-    assert post(user).status_code == 429
-    assert user.post(PATH, json=CONFIG).status_code == 200
-    assert finished(user, submit(user, channel="personal"))["video"]
-    assert w.studio.queue == [queued]
-
 def test_personal_switch_is_admin_only_off_by_default_and_persisted(world):
-    w = world()
+    w = world(stock=False)
     admin, user = w.client("管理员"), w.client("小明")
     gate = connect(w)
     assert not user.get("/api/state").json()["access"]["personal"]
@@ -188,18 +172,18 @@ def test_personal_switch_is_admin_only_off_by_default_and_persisted(world):
     assert not gate.orders and not gate.keys
     assert admin.post(PATH, json=CONFIG).status_code == 200
     assert finished(admin, submit(admin))["channel"] == "personal"
-    assert admin.post(SETTINGS, json={"allow_personal": True}).json() == {"use_gpu": True, "allow_personal": True}
-    assert admin.post(SETTINGS, json={"use_gpu": False}).json() == {"use_gpu": False, "allow_personal": True}
+    assert admin.post(SETTINGS, json={"allow_personal": True}).json() == {"allow_personal": True}
+    assert admin.post(SETTINGS, json={"use_gpu": False}).status_code == 400
     w.studio.stop()
-    again = world(users=w.users)
+    again = world(stock=False, users=w.users)
     assert again.client("小明").get("/api/state").json()["access"]["personal"]
     assert again.client("管理员").post(SETTINGS, json={"allow_personal": False}).json() == {
-        "use_gpu": False, "allow_personal": False}
+        "allow_personal": False}
     assert not channels.Prefs(again.settings.data / "site.json").allow_personal
 
 
 def test_switch_hides_existing_channel_preserves_credentials_and_site_choice(world):
-    w = world()
+    w = world(stock=False)
     gate = enable_and_connect(w)
     w.studio.http = Gate().http()
     admin, user = w.client("管理员"), w.client("小明")
@@ -214,8 +198,6 @@ def test_switch_hides_existing_channel_preserves_credentials_and_site_choice(wor
     assert user.get(PATH).status_code == 403
     assert post(user).status_code == post(user, channel="personal", revision=revision).status_code == 403
     assert not gate.orders and not w.backend.seen
-    assert user.post(PATH + "/default", json={"channel": ""}).status_code == 200
-    assert finished(user, submit(user)).get("channel") is None
     assert user.post(PATH + "/default", json={"channel": shared}).status_code == 200
     assert finished(user, submit(user))["channel"] == shared
     assert admin.post(SETTINGS, json={"allow_personal": True}).status_code == 200
@@ -225,8 +207,8 @@ def test_switch_hides_existing_channel_preserves_credentials_and_site_choice(wor
 
 
 def test_personal_switch_during_verification_or_submission(world, monkeypatch):
-    import gateway
-    w = world()
+    import media
+    w = world(stock=False)
     gate = enable_and_connect(w)
     admin, user = w.client("管理员"), w.client("小明")
 
@@ -243,13 +225,13 @@ def test_personal_switch_during_verification_or_submission(world, monkeypatch):
         assert "小明" not in w.studio.personal.rows
     admin.post(SETTINGS, json={"allow_personal": True})
     assert user.post(PATH, json=CONFIG).status_code == 200
-    monkeypatch.setattr(gateway, "read_image", turn_off(gateway.read_image))
+    monkeypatch.setattr(media, "read_image", turn_off(media.read_image))
     assert post(user, channel="personal").status_code == 403
     assert not gate.orders and not w.studio.jobs
 
 
 def test_switch_preserves_running_job_and_restores_personal_default(world):
-    w = world()
+    w = world(stock=False)
     gate = enable_and_connect(w)
     admin, user = w.client("管理员"), w.client("小明")
     assert user.post(PATH, json=CONFIG).status_code == 200

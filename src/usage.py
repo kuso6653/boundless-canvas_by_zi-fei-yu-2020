@@ -50,7 +50,7 @@ def request_key(request):
 
 def entry(ident, category, model, quantity, payer, operation, batch=None, key=None):
     currency, estimate = quote(model, quantity)
-    return dict(id=ident, category=category, model=model.get("model") or model.get("name") or "站内显卡",
+    return dict(id=ident, category=category, model=model.get("model") or model.get("name") or "未命名模型",
                 binding=model.get("id", ""), revision=model.get("revision", ""), payer=payer,
                 quantity=quantity, currency=currency, estimate=estimate, operation=operation,
                 batch=batch, request_key=key)
@@ -103,7 +103,7 @@ class Usage:
         day = today()
         if row["request_key"] and db.execute("SELECT 1 FROM tasks WHERE owner=? AND request_key=?",
                                              (user.name, row["request_key"])).fetchone():
-            raise Fail(409, "该请求已受理，请在用量记录中查看，未重复提交。")
+            raise Fail(409, "这次提交服务器已经收到过，没有重复下单。请先看作品或用量记录；确实要再做一次，就再点一下。")
         if counted:
             cap = getattr(user, row["category"] + "_daily")
             budget = getattr(user, "budget_" + row["currency"].lower())
@@ -159,14 +159,21 @@ class Usage:
                        WHERE id=? AND status IN ('reserved',?)""",
                        (status, reason or "", time.time(), tokens, ident, "reserved" if reserved_only else "running"))
 
+    def reopen(self, ident):
+        """重新取片：把还没核实费用的「待核实」记录改回进行中，取到后记为完成。"""
+        with self.db(True) as db:
+            db.execute("""UPDATE tasks SET status='running', reason='', finished=NULL
+                       WHERE id=? AND status='unknown' AND actual IS NULL""", (ident,))
+
     def video(self, job):
         if job.status in ("queued", "running"):
             return
-        status = job.status
-        if job.channel and status != "done" and not job.rejected:
+        status, sent = job.status, job.sent or bool(job.remote)
+        if job.channel and status != "done" and not job.rejected and sent:
             status = "unknown"
         self.finish(job.id, status, job.error if not job.channel else {
-            "unknown": "受理结果不明，请核对服务商记录。", "failed": "视频请求失败，详情见作品。"
+            "unknown": "受理结果不明，请核对服务商记录。",
+            "failed": "视频请求失败，详情见作品。" if sent else "还没发给服务商就中断了，没有费用。"
         }.get(status, ""))
 
     def recover(self, jobs, batches):

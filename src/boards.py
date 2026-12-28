@@ -16,9 +16,9 @@ from datetime import datetime
 
 from PIL import Image
 
-import h3core
 import board_graph
 import board_shots
+import media
 from library import profile_version
 from basics import BEIJING, Fail, file_words, save_backup, write_json
 
@@ -56,7 +56,7 @@ def join_videos(paths, out, on_clip=lambda n: None):
             sizes.append((box.streams.video[0].width, box.streams.video[0].height))
     size = max(sizes, key=lambda s: s[0] * s[1])
     with av.open(str(out), "w", format="mp4", options={"movflags": "+faststart"}) as made:
-        video = made.add_stream("libx264", rate=h3core.FPS, options={"crf": "17", "preset": "fast"})
+        video = made.add_stream("libx264", rate=media.FPS, options={"crf": "17", "preset": "fast"})
         video.width, video.height, video.pix_fmt = *size, "yuv420p"
         audio = made.add_stream("aac", rate=RATE, layout="stereo")
         audio.bit_rate = 192000
@@ -73,7 +73,7 @@ def join_videos(paths, out, on_clip=lambda n: None):
             shown, parts = 0, []
             with av.open(str(path)) as box:
                 stream = box.streams.video[0]
-                interval = 1 / float(stream.average_rate or h3core.FPS)
+                interval = 1 / float(stream.average_rate or media.FPS)
                 elapsed = 0.0
                 sound = box.streams.audio[0] if box.streams.audio else None
                 to_stereo = av.AudioResampler(format="fltp", layout="stereo", rate=RATE)
@@ -85,7 +85,7 @@ def join_videos(paths, out, on_clip=lambda n: None):
                         if not 0 < step <= 60:
                             raise ValueError("视频帧时长异常，无法导出。")
                         elapsed += step
-                        target = round(elapsed * h3core.FPS)
+                        target = round(elapsed * media.FPS)
                         while shown < target:
                             if (frame.width, frame.height) == size:
                                 picture = av.VideoFrame.from_ndarray(frame.to_ndarray(format="yuv420p"), format="yuv420p")
@@ -97,7 +97,7 @@ def join_videos(paths, out, on_clip=lambda n: None):
                         parts += [f.to_ndarray() for f in to_stereo.resample(frame)]
                 if sound:
                     parts += [f.to_ndarray() for f in to_stereo.resample(None)]
-            want = round(shown / h3core.FPS * RATE)
+            want = round(shown / media.FPS * RATE)
             clip = np.concatenate(parts, 1)[:, :want] if parts else np.zeros((2, 0), np.float32)
             clip = np.pad(clip, ((0, 0), (0, want - clip.shape[1])))
             rest = np.concatenate([rest, clip.astype(np.float32)], 1)
@@ -129,10 +129,13 @@ class Boards:
         self.reserved = {}
         self.profiles = self._load("profiles")
         self.assets, self.boards, self.films = (self._load(k) for k in ("assets", "boards", "films"))
-        for film in self.films.values():
+        for film in list(self.films.values()):
             if film["status"] == "running":
                 film.update(status="failed", error="服务重启，导出被打断了，请重新导出。")
                 self._save("films", film)
+            # 画布已经删掉的成片在网页上再也打不开。只看文件在不在，读坏的画布记录不算删除
+            elif not (self.dirs["boards"] / f"{film.get('board')}.json").exists():
+                self._drop_film(film["id"])
         self._todo = queue.Queue()
         threading.Thread(target=self._loop, daemon=True, name="h3-films").start()
 
@@ -173,7 +176,7 @@ class Boards:
         with self.lock:
             count = sum(a["owner"] == user.name for a in self.assets.values())
             if count + self.reserved.get(user.name, 0) >= MAX_ASSETS:
-                raise Fail(429, f"图片素材最多存 {MAX_ASSETS} 张，已达到上限。")
+                raise Fail(429, f"图片素材最多存 {MAX_ASSETS} 张，已达到上限。到素材库删掉不用的图片后再试。")
 
     @contextmanager
     def reserve_asset(self, user):
@@ -211,7 +214,7 @@ class Boards:
                 image.save(pending[0], "JPEG", quality=95, subsampling=0)
             small = image.copy()
             small.thumbnail((THUMB_SIDE, THUMB_SIDE))
-            h3core.fit_image(small, small.size).save(pending[1], "JPEG", quality=86)
+            media.fit_image(small, small.size).save(pending[1], "JPEG", quality=86)
             os.replace(pending[0], full)
             os.replace(pending[1], thumb)
             with self.lock:
@@ -223,10 +226,45 @@ class Boards:
             raise
         return self.asset_view(row)
 
-    @staticmethod
-    def asset_view(row):
-        return {k: row[k] for k in ("id", "width", "height", "created", "png", "prompt", "model",
-                                    "sources", "favorite", "operation") if k in row}
+    def asset_view(self, row):
+        out = {k: row[k] for k in ("id", "width", "height", "created", "png", "prompt", "model",
+                                   "sources", "favorite", "operation", "meta_rev") if k in row}
+        if "sources" in out:        # 删掉的原图不再给链接
+            out["sources"] = [i for i in out["sources"] if i in self.assets]
+        return out
+
+    def uses(self, user, kind, ident):
+        """这个素材还被哪些画布和设定用着。调用方拿着 lock。"""
+        found = []
+        for b in self.boards.values():
+            if b["owner"] != user.name:
+                continue
+            for c in b["cards"]:
+                if kind == "image":
+                    hit = c.get("asset") == ident
+                    if not hit and "profile" in c:
+                        hit = ident in profile_version(self.profiles, user.name, c["profile"], c["profile_rev"])["refs"]
+                else:
+                    hit = c.get("profile") == ident
+                if hit:
+                    found.append(f"画布「{b['name']}」")
+                    break
+        if kind == "image":
+            for p in self.profiles.values():
+                if p["owner"] == user.name and ident in p["versions"][-1]["refs"]:
+                    found.append(("角色" if p["kind"] == "character" else "场景") + f"「{p['versions'][-1]['name']}」")
+        return found
+
+    def delete_asset(self, aid):
+        """调用方拿着 lock，并且已经确认没有引用。"""
+        files = [self.asset_path(aid), self.asset_path(aid, True), self.dirs["assets"] / (aid + ".json")]
+        self.assets.pop(aid)
+        for path in reversed(files):        # 先删记录，中途断掉最多留下没人引用的图片文件
+            path.unlink(missing_ok=True)
+
+    def delete_profile(self, ident):
+        (self.dirs["profiles"] / f"{ident}.json").unlink(missing_ok=True)
+        self.profiles.pop(ident)
 
     def pictures(self, user, page, favorites):
         with self.lock:
@@ -236,7 +274,8 @@ class Boards:
         pages = max(1, (len(rows) + 5) // 6)
         page = min(max(page, 1), pages)
         return {"items": [self.asset_view(r) for r in rows[(page - 1) * 6:page * 6]],
-                "page": page, "pages": pages, "total": len(rows)}
+                "page": page, "pages": pages, "total": len(rows),
+                "stored": sum(a["owner"] == user.name for a in self.assets.values()), "limit": MAX_ASSETS}
 
     def favorite(self, user, aid, value):
         with self.lock:
@@ -446,6 +485,8 @@ class Boards:
             self.board(board_id, user)
             (self.dirs["boards"] / f"{board_id}.json").unlink(missing_ok=True)
             del self.boards[board_id]
+            for film in [f for f in self.films.values() if f.get("board") == board_id and f["status"] != "running"]:
+                self._drop_film(film["id"])
 
     # --- 导出 ---
 
@@ -458,6 +499,23 @@ class Boards:
 
     def film_path(self, film_id):
         return self.dirs["films"] / f"{film_id}.mp4"
+
+    def _drop_film(self, film_id):
+        for path in (self.film_path(film_id), self.dirs["films"] / f"{film_id}.json",
+                     self.film_path(film_id).with_suffix(".part")):
+            path.unlink(missing_ok=True)
+        self.films.pop(film_id, None)
+
+    def _retire(self, film):
+        """新成片做好后，清掉同一画布同一时间线的旧成片。网页上只能打开最新的一条。"""
+        with self.lock:
+            if film.get("board") not in self.boards:
+                return self._drop_film(film["id"])
+            old = [f["id"] for f in self.films.values() if f["id"] != film["id"] and f["status"] != "running"
+                   and f.get("board") == film["board"] and f.get("timeline", "story") == film.get("timeline", "story")
+                   and f["created"] <= film["created"]]
+            for ident in old:
+                self._drop_film(ident)
 
     def export(self, board_id, user, timeline="story", rev=None, reviewed=False):
         try:
@@ -515,5 +573,7 @@ class Boards:
                 self._save("films", film)
                 if self.backup and film["status"] == "done":
                     save_backup(self.backup, f"{film['name'][:-4]} {film['id'][:6]}.mp4", out)
+                if film["status"] == "done":
+                    self._retire(film)
             except Exception as e:
                 log.error("成片 %s 没存好或备份失败：%s", film["id"], e)

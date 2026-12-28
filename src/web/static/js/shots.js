@@ -17,10 +17,15 @@ const Shots = (() => {
   const muted = (text) => el("p", { className: "sh-note", textContent: text });
   const root = () => "/api/boards/" + board.id;
   let current = "", rendered = "", lastList = "", lastStage = "", lastTimeline = "", lastExport = "";
+  const drawings = new Map();     // 正在后台生图的镜头号 -> 张数
   let selected = null, shotFilm = null, busy = false, blocked = false, draggingId = "";
 
   function status() {
-    $("sh-saved").textContent = blocked ? "保存冲突" : dirty || saving ? "正在保存…" : "已保存";
+    const text = blocked ? "保存冲突" : saveFailed ? "没保存上" : dirty || saving ? "正在保存…" : "已保存";
+    for (const id of ["sh-saved", "board-saved"]) {
+      if ($(id).textContent !== text) $(id).textContent = text;
+      $(id).classList.toggle("bad", blocked || saveFailed);
+    }
   }
 
   function reset(keep) {
@@ -71,6 +76,7 @@ const Shots = (() => {
       }), button("放弃本地修改", async () => {
         if (confirm("放弃本窗口未保存的画布修改并加载最新版本？")) {
           past = [];
+          await Drafts.remove(backupName(board.id));
           await openBoard(board.id, true);
         }
       }));
@@ -163,7 +169,8 @@ const Shots = (() => {
   }
   function list() {
     const rows = all();
-    const key = JSON.stringify([current, rows.map((s, i) => [s.id, s.name, s.group, s.seconds, s.image, s.video, done(s.video), needsReview(s, i)])]);
+    const key = JSON.stringify([current, rows.map((s, i) => [s.id, s.name, s.group, s.seconds, s.image, s.video, s.images.length, s.videos.length,
+      drawings.get(s.id), done(s.video), needsReview(s, i)])]);
     if (key === lastList) return;
     lastList = key;
     $("sh-count").textContent = rows.length;
@@ -172,7 +179,8 @@ const Shots = (() => {
       if (s.group && s.group !== rows[i - 1]?.group) children.push(el("h3", { textContent: s.group }));
       const line = el("button", { type: "button", className: "sh-row", draggable: true },
         el("strong", {}, number(i)), el("span", {}, el("b", { textContent: caption(s) }),
-          el("small", {}, s.seconds + " 秒 · " + (needsReview(s, i) ? "请复核衔接" : done(s.video) ? "已选视频" : s.image ? "已选首帧" : "待选素材"))));
+          el("small", {}, s.seconds + " 秒 · " + (drawings.get(s.id) ? "正在生图" : needsReview(s, i) ? "请复核衔接" :
+            done(s.video) ? "视频已采用" : s.videos.length ? "视频待采用" : s.image ? "首帧已采用" : s.images.length ? "首帧待采用" : "还没有首帧"))));
       line.setAttribute("aria-current", String(s.id === current));
       line.onclick = () => select(s.id);
       line.ondragstart = (e) => { draggingId = s.id; e.dataTransfer.setData("text/plain", s.id); };
@@ -192,14 +200,14 @@ const Shots = (() => {
     if (kind === "video") return channelList();
     return (state.models?.models || []).filter((m) => m.category === kind);
   }
-  const modelName = (m) => m ? [m.name, m.model].filter(Boolean).join(" · ") : "未配置或已停用";
+  const modelName = (m) => m ? fullName(m) : "未配置或已停用";
   function fallback(kind) {
     if (board.settings[kind + "Model"]) return board.settings[kind + "Model"];
     if (kind === "video") return defaultEngine();
     return state.models?.defaults[kind];
   }
   function fields(s) {
-    const key = JSON.stringify([s?.id, s?.inputs, board.cast, board.settings, state.models, state.use_gpu, channelList().map((m) => m.id), state.default_channel]);
+    const key = JSON.stringify([s?.id, s?.inputs, board.cast, board.settings, state.models, channelList().map((m) => m.id), state.default_channel]);
     if (rendered === key) return;
     rendered = key;
     const area = $("sh-fields");
@@ -215,10 +223,8 @@ const Shots = (() => {
         if (s !== shot()) return;
         if (input.value || obj === s) obj[k] = input.value;
         else delete obj[k];
-        dirty = true;
-        status(); list(); timeline();
-        clearTimeout(saveTimer);
-        saveTimer = setTimeout(save, 500);
+        markDirty();
+        list(); timeline();
       };
       return label(title, input);
     }
@@ -412,6 +418,24 @@ const Shots = (() => {
     });
   }
 
+  async function drawImage(path, args) {
+    const place = board.id, sid = args.shot, count = (n) => {
+      const now = (drawings.get(sid) || 0) + n;
+      if (now > 0) drawings.set(sid, now); else drawings.delete(sid);
+      if (active()) list();
+    };
+    count(1);
+    toast("正在后台生图，通常要半分钟到两分钟，可以接着改别的镜头。");
+    try {
+      const { asset } = await send(path, args);
+      count(-1);
+      const s = board.id === place && all().find((row) => row.id === sid);
+      if (!s) return toast("图片已存入作品，可从素材库重新加入。");
+      appendImage(s, asset);
+      toast(`第 ${number(all().indexOf(s))} 镜的图片做好了，在候选里。`);
+    } catch (e) { count(-1); toast("图片没有生成：" + e.message, true); }
+  }
+
   async function review(operation) {
     const s = shot(), image = operation === "image";
     if (!s) return;
@@ -439,26 +463,27 @@ const Shots = (() => {
       if (s !== shot() || board.rev !== request.rev || dirty || saving || blocked) throw new Error("分镜已变化，请重新预览。");
       const live = modelRows(operation).find((m) => m.id === id);
       if (!live || live.revision !== model.revision) throw new Error("模型配置已变更，请重新预览。");
+      if (image) {
+        dialog.close();
+        drawImage(path + "/render", { ...request, id, revision: model.revision || "" });
+        return;
+      }
       const text = confirm.textContent;
       confirm.textContent = "正在提交…";
       try {
-        const response = await send(path + (image ? "/render" : "/shot-video"),
-          { ...request, id, revision: model.revision || "" });
-        if (image) appendImage(s, response.asset);
-        else {
-          append(s, { type: "video", id: newId(), job: response.id, from: s.image, x: 0, y: 0 });
-        }
+        const response = await send(path + "/shot-video", { ...request, id, revision: model.revision || "" });
+        append(s, { type: "video", id: newId(), job: response.id, from: s.image, x: 0, y: 0 });
         dialog.close();
         await save();
-        if (!image) await poll();
+        await poll();
         toast("已加入候选列表，原采用版保留。");
       } finally { confirm.textContent = text; }
     }, "main");
     confirm.id = "sh-confirm";
     confirm.disabled = !!error;
     modal("分镜 " + number(index()) + (image ? " · 生图预览" : " · 视频预览"),
-      el("strong", {}, origin + " · " + modelName(model) + (model && id !== "gpu" ? " · " + modelFee({...model, category:operation}) : "")), el("p", { id: "sh-composed", textContent: plan.prompt }), refs,
-      muted(error || "确认后把以上内容交给所选模型，按服务商报价扣费。"), confirm);
+      el("strong", {}, [origin, modelName(model), model && modelFee({ ...model, category: operation })].filter(Boolean).join(" · ")), el("p", { id: "sh-composed", textContent: plan.prompt }), refs,
+      muted(error || "确认后把以上内容发给所选模型。" + payNote({ ...model, category: operation }) + "。"), confirm);
   }
   $("sh-image").onclick = guarded(() => review("image"));
   $("sh-video").onclick = guarded(() => review("video"));
@@ -503,7 +528,7 @@ const Shots = (() => {
         const rev = board.rev;
         const review = items.flatMap((s, i) => needsReview(s, i) ? [number(i)] : []);
         const warning = review.length ? "第 " + review.join("、") + " 镜的前镜已变更。确认保留当前衔接后再导出。" : "";
-        modal("导出分镜时间线", muted(warning), muted("按镜头顺序拼接 " + items.length + " 段采用版，不改动自由故事条。"),
+        modal("导出分镜时间线", ...(warning ? [muted(warning)] : []), muted("按镜头顺序拼接 " + items.length + " 段采用版，不改动自由故事条。"),
           action(review.length ? "已复核，保留并导出" : "确认导出", async () => {
             if (dirty || blocked || rev !== board.rev) throw new Error("请重新核对时间线。");
             await send(root() + "/film?timeline=shots&rev=" + rev + (review.length ? "&reviewed=true" : ""));

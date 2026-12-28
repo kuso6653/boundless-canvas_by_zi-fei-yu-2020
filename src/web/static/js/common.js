@@ -35,12 +35,27 @@ function icon(name) {
 const swapIcon = (node, name) => node.querySelector("use").setAttribute("href", `${iconSheet}#${name}`);
 const calmly = () => matchMedia("(prefers-reduced-motion: reduce)").matches;
 
+// 顶栏的今日额度。按“份”算：5 秒 1 份，10 秒 2 份。
+function showToday(node) {
+  const { used, limit } = state.today;
+  node.textContent = limit === null ? `今天做了 ${used} 条视频` : `今日视频额度剩 ${Math.max(0, limit - used)} 份`;
+  node.title = limit === null ? "" : `每天 ${limit} 份，每 5 秒算 1 份；失败和取消的不计`;
+}
+
 function span(seconds, exact) {
   let s = Math.max(1, Math.round(seconds));
   if (!exact) s = s < 60 ? Math.ceil(s / 5) * 5 : Math.round(s / 10) * 10;
   if (s < 60) return `${s} 秒`;
   if (s >= 600) return `${Math.round(s / 60)} 分钟`;
   return s % 60 ? `${Math.floor(s / 60)} 分 ${s % 60} 秒` : `${s / 60} 分钟`;
+}
+
+// 画布和分镜拼出来的要求以「角色」「场景」开头，几条看着都一样，标题里改用动作那一行
+function brief(prompt) {
+  if (!/^(角色|场景|道具|景别|动作) /.test(prompt)) return prompt;
+  const lines = prompt.split("\n");
+  return lines.find((l) => l.startsWith("动作 "))?.slice(3) ||
+    lines.find((l) => !/^(角色|场景|道具|景别|运镜|对白|声音|补充要求|风格|构图比例|避免) /.test(l)) || prompt;
 }
 
 function clock(ms) {
@@ -56,7 +71,7 @@ function day(ms) {
 // 点第一下先问一句，4 秒内再点一下才算数。返回真就是可以做了；连点两下不算确认
 function tally(box, note) {      // 快到上限才报字数；超了就说超多少，不偷偷截掉
   const max = state?.limits.prompt || 5000, n = [...box.value.trim()].length;
-  box.classList.toggle("tall", n > 100);
+  box.classList.toggle("tall", n > 60);
   note.hidden = n < max * 0.8;
   note.classList.toggle("much", n > max);
   note.textContent = n > max ? `超了 ${n - max} 字，最多 ${max} 字，删掉一些再提交` : `已写 ${n} 字，最多 ${max} 字`;
@@ -86,7 +101,7 @@ function sure(node, ask) {
 }
 
 const left = (seconds) => seconds - (performance.now() - stateAt) / 1000;
-const active = (job) => job.status === "queued" || job.status === "running";
+const active = (job) => job.status === "running";
 function initialState() {
   const node = $("initial");
   if (!node) return null;
@@ -97,6 +112,30 @@ const media = (job, kind) => `/api/jobs/${job.id}/${kind}`;
 
 // ---------- 和网关通信 ----------
 
+// 会扣费的请求带一个编号。没等到明确答复（断网、超时、服务器出错）时记住它，
+// 同样的内容再点一次仍用原编号，服务器认得出是同一单，不会重复下单。
+const KEEP_KEY = 30 * 60 * 1000;
+function heldKeys() {
+  try {
+    const all = JSON.parse(sessionStorage.getItem("held-keys") || "{}");
+    return Object.fromEntries(Object.entries(all).filter(([, v]) => Date.now() - v.at < KEEP_KEY));
+  } catch { return {}; }
+}
+function holdKey(mark, id) {
+  const all = heldKeys();
+  if (id) all[mark] = { id, at: Date.now() };
+  else delete all[mark];
+  try { sessionStorage.setItem("held-keys", JSON.stringify(all)); } catch { /* 存不了就只在这次有效 */ }
+}
+function fingerprint(path, body) {
+  const text = path + (body instanceof FormData ?
+    JSON.stringify([...body].map(([k, v]) => (typeof v === "string" ? [k, v] : [k, v.size, v.type]))) : JSON.stringify(body || null));
+  let hash = 2166136261;
+  for (let i = 0; i < text.length; i++) hash = Math.imul(hash ^ text.charCodeAt(i), 16777619);
+  return `${text.length}-${hash >>> 0}`;
+}
+const newKey = () => Array.from(crypto.getRandomValues(new Uint8Array(16)), (b) => b.toString(16).padStart(2, "0")).join("");
+
 function send(path, body, onProgress) {    // body 是表单，或会转成 JSON 的普通对象
   // 用 XHR 是为了拿上传进度
   return new Promise((resolve, reject) => {
@@ -104,26 +143,69 @@ function send(path, body, onProgress) {    // body 是表单，或会转成 JSON
     x.open("POST", path);
     x.setRequestHeader("X-CSRF-Token", state.me.csrf);
     const generating = path.endsWith("/script") || path.endsWith("/shot-video") || path.endsWith("/render") || path === "/api/create/content" || path === "/api/create/assist" || (path.startsWith("/api/pictures/") && path.endsWith("/edit"));
+    let mark = "";
     if (generating || path === "/api/jobs") {
-      const id = Array.from(crypto.getRandomValues(new Uint8Array(16)), (b) => b.toString(16).padStart(2, "0")).join("");
+      mark = fingerprint(path, body);
+      const id = heldKeys()[mark]?.id || newKey();
+      holdKey(mark, id);
       x.setRequestHeader("Idempotency-Key", id);
     }
     x.timeout = generating ? 390000 : 95000;
     x.responseType = "json";
     if (onProgress) x.upload.onprogress = (e) => e.lengthComputable && onProgress(e.loaded / e.total);
     x.onload = () => {
+      // 本站给出了明确答复，下次算新的一单。代理超时和本站崩溃时说不准收到没有，编号先留着
+      if (mark && (x.status < 500 || (x.status !== 500 && x.response?.error))) holdKey(mark, "");
       if (x.status === 401) return location.replace("/login");
       if (x.status < 300) return resolve(x.response || {});
-      reject(new Error((x.response && x.response.error) || "服务没有正常回应，请稍后重试。"));
+      reject(Object.assign(new Error((x.response && x.response.error) || "服务没有正常回应，请稍后重试。"), { status: x.status }));
     };
-    x.onerror = () => reject(new Error("连不上服务，请检查网络后重试。"));
-    x.ontimeout = () => reject(new Error(generating ? "响应超时，请先核对服务商记录，避免重复扣费。" : "上传太慢，超时了，请换小一点的图。"));
+    x.onerror = () => reject(new Error(mark ? "连接断了，不确定服务器收到没有。网络恢复后直接再点一次，不会重复下单。" : "连不上服务，请检查网络后重试。"));
+    x.ontimeout = () => reject(new Error(generating ? "响应超时，请先核对服务商记录，避免重复扣费。" :
+      mark ? "提交超时。直接再点一次不会重复下单；图片很大时请换小一点的。" : "上传太慢，超时了，请换小一点的图。"));
     if (body && !(body instanceof FormData)) {
       x.setRequestHeader("Content-Type", "application/json");
       body = JSON.stringify(body);
     }
     x.send(body || null);
   });
+}
+
+// ---------- 草稿 ----------
+
+// 没提交的内容存在这台浏览器里（含图片），刷新或误关页面后还在。退出登录时清掉。
+const Drafts = (() => {
+  let opening = null;
+  const open = () => opening ??= new Promise((resolve, reject) => {
+    const request = indexedDB.open("canvas-drafts", 1);
+    request.onupgradeneeded = () => request.result.createObjectStore("kv");
+    request.onsuccess = () => resolve(request.result);
+    request.onerror = () => reject(request.error);
+  });
+  const run = async (mode, action) => {
+    try {
+      const store = (await open()).transaction("kv", mode).objectStore("kv");
+      return await new Promise((resolve, reject) => {
+        const request = action(store);
+        request.onsuccess = () => resolve(request.result);
+        request.onerror = () => reject(request.error);
+      });
+    } catch { return undefined; }     // 无痕模式等存不了时，页面照常用
+  };
+  const key = (name) => `${state.me.name}\n${name}`;
+  return {
+    get: (name) => run("readonly", (s) => s.get(key(name))),
+    set: (name, value) => run("readwrite", (s) => s.put(value, key(name))),
+    remove: (name) => run("readwrite", (s) => s.delete(key(name))),
+    clear: () => run("readwrite", (s) => s.clear()),
+  };
+})();
+
+async function signOut() {
+  await send("/api/logout");
+  await Drafts.clear();
+  try { sessionStorage.clear(); } catch { /* 忽略 */ }
+  location.replace("/login");
 }
 
 // ---------- 图片 ----------
@@ -135,8 +217,6 @@ function shapeFor(ratio, id = tier) {
   const off = (s) => Math.abs(Math.log(s.width / s.height) - Math.log(ratio));
   return t.shapes.reduce((a, b) => (off(b) < off(a) ? b : a));
 }
-
-const timeFor = (ratio, id = tier, s = secs, refs = 0) => { const f = shapeFor(ratio, id); return (refs ? f.ref_times : f.times)?.[s] ?? f.seconds; };      // 这样做一条要多久
 
 function videoProtocol(kind) {
   return ({
@@ -173,16 +253,15 @@ function lengthRow(onPick) {      // 选视频多长。档位一多就换成下�
   }));
 }
 
-function lengthNote(count = 1) {  // 长的占几条额度，只有限条数的人才用知道
+function lengthNote(count = 1) {  // 长的占几份额度，只有限额的人才用知道
   const each = Math.ceil(secs / (state.limits.seconds || 5));
-  return (personalEngine(engine) && state.limits.count_personal === false) || state.today.limit === null || each === 1 ? "" : `${count > 1 ? "每条" : "这条"}算 ${each} 条`;
+  return (personalEngine(engine) && state.limits.count_personal === false) || state.today.limit === null || each === 1 ? "" : `${count > 1 ? "每条" : "这条"}占 ${each} 份额度`;
 }
 
 const channelList = () => (state && state.channels) || [];
 const usingApi = () => !!engine;
-// 交给接口的任务：对方只报个进度，说不出在加载模型还是在画
-const API_STEPS = [["preparing", "提交图片和要求"], ["remote", "对方正在做"], ["fetching", "取回成片"]];
-const quitAsk = (job) => (job.sent ? "对方仍会扣费，取消？" : "确定取消？");
+// 交给接口的任务：对方只报个进度
+const API_STEPS = [["preparing", "提交图片和要求"], ["remote", "服务商生成中"], ["fetching", "取回成片"]];
 function ratioValue(text) {
   const [a, b] = String(text).split(":").map(Number);
   return a > 0 && b > 0 ? a / b : 1;
@@ -229,19 +308,37 @@ function outputLook(ratio = 16 / 9) {
   const size = pickedSize();
   return size ? `${ratioPick} · ${size}` : ratioPick;
 }
+// 谁付钱要说清楚：共享的由站点付，自己配的从自己账户扣
+const isShared = (m) => !!m && (m.shared || (m.category === "video" && !personalEngine(m.id)));
+const payNote = (m) => (isShared(m) ? "费用由站点承担" : "服务商从你的账户扣费");
 function modelFee(m) {
   if (!m) return "";
-  const unit = {text: "次", image:"张", video:"秒"}[m.category];
-  return m.price ? "预估 " + m.currency + " " + m.price + "/" + unit : "费用未知";
+  const unit = { text: "次", image: "张", video: "秒" }[m.category];
+  return m.price ? `预估 ${m.currency} ${m.price}/${unit}` : isShared(m) ? "" : "未填单价";
 }
+// 名称里已经带了模型 ID 就不再重复一遍
+const fullName = (m) => [m.name, !(m.name || "").includes(m.model) && m.model].filter(Boolean).join(" · ");
+const modelLine = (m) => [fullName(m), modelFee(m)].filter(Boolean).join(" · ");
+
 function billNote(ratio) {
   if (!usingApi()) return "";
   const c = channelList().find((x) => x.id === engine);
-  const size = pickedSize();
-  const rate = size && c?.prices ? c.prices[size] : null;
-  const cost = c?.price ? "预估 " + c.currency + " " + +(Number(c.price)*secs).toFixed(6) : rate != null ? `内置参考价 $${(rate * secs).toFixed(2)}` : "";
-  const parts = [c?.name, c?.model !== c?.name && !c?.name?.endsWith(" · " + c?.model) && c?.model, personalEngine(c?.id) ? "个人账户付费" : "共享接口", outputLook(ratio), cost, "直接提交，不排队"].filter(Boolean);
-  return parts.join("，");
+  if (!c) return "";
+  const size = pickedSize(), mine = personalEngine(c.id);
+  const rate = size && c.prices ? c.prices[size] : null;
+  const cost = c.price ? `预估 ${c.currency} ${+(Number(c.price) * secs).toFixed(6)}` : rate != null ? `参考价约 $${(rate * secs).toFixed(2)}` : "";
+  // 出片方式不止一个时，上面的选项已经写了名字
+  return [channelList().length < 2 && c.name, outputLook(ratio), mine ? "从你的账户付费" : "费用由站点承担",
+    (mine || state.me.admin) && cost].filter(Boolean).join(" · ");
+}
+
+// 等得久的操作，把已经等了多久写出来。返回停止函数
+function ticking(node, text) {
+  const from = Date.now();
+  const paint = () => { node.textContent = `${text}已用 ${Math.round((Date.now() - from) / 1000)} 秒`; };
+  paint();
+  const timer = setInterval(paint, 1000);
+  return () => clearInterval(timer);
 }
 
 const personalEngine = (id) => id === "personal" || id?.startsWith("model-");
@@ -277,7 +374,8 @@ function routeNotice(node, lost) {
   node.hidden = !message;
   node.replaceChildren(message || "");
   if (!lost && state && (missing || (!engine && !state.online))) {
-    node.append(el("a", { href: "/my-config", textContent: " 前往我的配置" }));
+    node.append(el("a", { href: "/my-config", textContent: "前往我的配置" }));
+    if (state.me.admin && !channelList().length) node.append("，或", el("a", { href: "/admin", textContent: "在管理里添加共享接口" }));
   }
 }
 
@@ -350,9 +448,6 @@ async function refsOf(job) {      // 取回那条作品用过的参考图，再�
   }));
 }
 
-// 兼容旧任务的只读状态。
-const HOLD = { off: { short: "已停止", why: "原出片方式已下线" }, grabbing: { short: "已停止", why: "原出片方式已下线" } };
-
 // ---------- 创作页和画布共用的生成设置 ----------
 
 function drawOptions(duration, sizes, onPick) {
@@ -376,44 +471,29 @@ function drawOptions(duration, sizes, onPick) {
   sizes.querySelectorAll("input").forEach((r) => { r.checked = r.value === pickedSize(); });
 }
 
-const modeNotes = { standard: "画质优先", saver: "性能均衡", fast: "速度优先" };
+const modeNotes = { standard: "画面大", fast: "画面小，先看效果" };
 
-function drawModes(ratio, refs, copies, onPick, autoFast, lost) {
+function drawModes(ratio, onPick) {
   const box = $("modes"), api = channelList().find((c) => c.id === engine);
-  // 网关直接选分辨率，简单接口仍可通过画布尺寸选择输出画质。
-  const simple = api?.kind === "simple";
-  const tiers = !api ? state.tiers : state.tiers.filter((t) => simple ? api.tiers.includes(t.id) : t.id === "standard");
-  if (!tiers.some((t) => t.id === tier)) tier = tiers[0].id;
-  const timed = !api && canSubmit() && !lost && !state.queue.hold;
-  box.hidden = !validEngine(engine) || (tiers.length < 2 && !timed);
-  const note = $("eased");
-  note.hidden = box.hidden || !!api || !autoFast || tier !== "fast";
-  if (!note.hidden) note.textContent = `${state.queue.suggest ? "现在" : "刚才"}人多，已选快速模式，画面较小，可切换。`;
+  // 视频网关直接选分辨率，简易接口通过画布尺寸选择输出画质。
+  const tiers = !api ? [] : state.tiers.filter((t) => api.tiers.includes(t.id) && (api.kind === "simple" || t.id === "standard"));
+  if (tiers.length && !tiers.some((t) => t.id === tier)) tier = tiers[0].id;
+  box.hidden = tiers.length < 2;
   if (box.hidden) return;
 
-  const key = [simple, ...tiers.map((t) => t.id)].join();
+  const key = tiers.map((t) => t.id).join();
   if (box.dataset.ids !== key) {
     box.dataset.ids = key;
-    const title = simple ? "输出画质" : "生成模式";
-    const heading = el("div", { className: "mode-head" }, el("strong", {}, title),
-      el("span", { className: "mode-time", hidden: true }, icon("clock"), el("span", { ariaLive: "polite" })));
-    const cards = el("fieldset", { className: "tiers", ariaLabel: title, hidden: tiers.length < 2 });
+    const cards = el("fieldset", { className: "tiers", ariaLabel: "输出画质" });
     for (const t of tiers) {
       const radio = el("input", { type: "radio", name: "tier", value: t.id });
       radio.addEventListener("change", () => onPick(t.id));
-      const detail = simple ? (t.id === "fast" ? "小尺寸" : "大尺寸") : modeNotes[t.id];
-      cards.append(el("label", { className: "tier", title: simple ? detail : t.note }, radio,
-        el("strong", {}, t.label), el("span", {}, detail)));
+      cards.append(el("label", { className: "tier", title: t.note }, radio,
+        el("strong", {}, t.label), el("span", {}, modeNotes[t.id] || t.note)));
     }
-    box.replaceChildren(heading, cards);
+    box.replaceChildren(el("div", { className: "mode-head" }, el("strong", {}, "输出画质")), cards);
   }
   box.querySelectorAll("input").forEach((r) => { r.checked = r.value === tier; });
-  const eta = box.querySelector(".mode-time");
-  eta.hidden = !timed;
-  if (timed) {
-    const text = `${copies > 1 ? "每条" : ""}预计耗时 ${span(timeFor(ratio, tier, secs, refs))}`;
-    if (eta.lastChild.textContent !== text) eta.lastChild.textContent = text;
-  }
 }
 
 function goText() {
@@ -424,8 +504,7 @@ function goText() {
 function generationNote(ratio, copies = 1) {
   const notes = [lengthNote(copies)];
   if (usingApi()) notes.push(billNote(ratio));
-  const line = notes.filter(Boolean).join("，");
-  return line ? line + "。" : "";
+  return notes.filter(Boolean).join(" · ");
 }
 
 // ---------- 播放器 ----------
@@ -436,8 +515,8 @@ const validDuration = (n) => Number.isFinite(n) && n > 0;
 const clipTime = (s) => `${Number(s.toFixed(2))} 秒`;
 const playedPercent = (v) => validDuration(v.duration) ? Math.min(100, v.currentTime / v.duration * 100) : 0;
 
-function player(src, poster, { silent, origin, once, wait } = {}) {
-  const video = el("video", { src, poster, loop: !once, playsInline: true, preload: "auto", muted: !loud || !!silent });
+function player(src, poster, { silent, origin, once, wait, preload = "auto" } = {}) {
+  const video = el("video", { src, poster, loop: !once, playsInline: true, preload, muted: !loud || !!silent });
   const box = el("div", { className: "player still" }, video);
   const play = el("button", { type: "button" }, icon("play"));
   const mute = el("button", { type: "button" }, icon("mute"));

@@ -33,7 +33,7 @@ def usage(c, query=""):
 
 
 def test_shared_grants_default_and_isolation(world):
-    w = world()
+    w = world(stock=False)
     admin, c, gate, url = setup(w)
     assert c.get(API).status_code == 403 and c.get("/admin/models").status_code == 303
     assert c.post(API+"/save", json=config("text")).status_code == 403
@@ -66,13 +66,13 @@ def test_shared_grants_default_and_isolation(world):
     assert "text" not in ok(c.get(PATH))["defaults"]
     ok(admin.post(API+"/delete",json=second))
     w.studio.stop()
-    after = world(users=w.users).client("小明")
+    after = world(stock=False, users=w.users).client("小明")
     assert ok(after.get("/api/state"))["models"]["defaults"]["image"] == image["id"]
     assert usage(after)["count"] == 2
 
 
 def test_usage_single_concurrent_key_caps_and_reconciliation(world):
-    w = world()
+    w = world(stock=False)
     admin, c, gate, url = setup(w)
     text = add(admin,"text",price="0.50",currency="USD")
     ok(admin.post(url,json={"shared_text":True,"text_daily":1,"budget_usd":1}))
@@ -111,7 +111,7 @@ def test_usage_single_concurrent_key_caps_and_reconciliation(world):
 
 
 def test_batch_reservation_no_partial_charge_and_revision(world):
-    w = world()
+    w = world(stock=False)
     admin,c,gate,url = setup(w)
     ok(admin.post(url,json={"shared_image":True,"image_daily":1}))
     image = add(admin,"image",price="0.08")
@@ -136,7 +136,7 @@ def test_batch_reservation_no_partial_charge_and_revision(world):
 
 
 def test_unknown_refused_personal_exemption_and_video(world):
-    w = world()
+    w = world(stock=False)
     a,c,gate,url = setup(w)
     ok(a.post(url,json={"shared_text":True,"budget_cny":1}))
     text = add(a,"text")
@@ -166,7 +166,7 @@ def test_unknown_refused_personal_exemption_and_video(world):
 
 @pytest.mark.parametrize("field,value",[("text_daily",-1),("image_daily",True),("count_personal",1),("budget_usd",1.5)])
 def test_bad_limits(world,field,value):
-    admin,_,_,url = setup(world())
+    admin,_,_,url = setup(world(stock=False))
     assert admin.post(url,json={field:value}).status_code == 400
 
 
@@ -179,11 +179,12 @@ def test_waiting_shot_reserves_and_releases_daily_quota(world, monkeypatch):
     path = "/api/boards/" + new_board(c)
     ok(c.post(path,json=project([],shots=[shot("shot01"),shot("shot02",action="停靠")])))
     monkeypatch.setattr(shot_batches, "TTL", 60)
+    cid = w.studio.channels.rows[0]["id"]
     for action in ("cancel","expire"):
-        p = preview(c,path,"video",{"id":"gpu"},["shot02"],tails=["shot02"])
+        p = preview(c,path,"video",{"id":cid},["shot02"],tails=["shot02"])
         act(c,path,"confirm",p)
         assert len(usage(c, "?status=reserved")["items"]) == 1
-        assert post(c,channel="gpu").status_code == 429
+        assert post(c,channel=cid).status_code == 429
         if action == "cancel":
             act(c,path,"cancel",p)
         else:
@@ -193,13 +194,13 @@ def test_waiting_shot_reserves_and_releases_daily_quota(world, monkeypatch):
                 db.execute("UPDATE deadlines SET expires=0 WHERE batch=?", (p["id"],))
         assert not usage(c, "?status=reserved")["items"]
         wait(c,path,p,["cancelled"])
-    assert finished(c,submit(c,channel="gpu"))["status"] == "done"
+    assert finished(c,submit(c,channel=cid))["status"] == "done"
 
 
 def test_shared_script_assistant_and_vision_grant(world):
     import json
     from test_screenplay import Scripted
-    w = world()
+    w = world(stock=False)
     a, c, _, url = setup(w)
     gate = Scripted()
     w.studio.personal_http = gate.http()
@@ -218,7 +219,7 @@ def test_shared_script_assistant_and_vision_grant(world):
 
 
 def test_shared_video_reservation_per_second_and_mixed_currencies(world):
-    w = world()
+    w = world(stock=False)
     a, c, gate, url = setup(w)
     w.studio.http = gate.http()
     cid = ok(a.post("/api/admin/channels",json={"name":"共享视频", "base_url":SITE, "kind":"gateway",

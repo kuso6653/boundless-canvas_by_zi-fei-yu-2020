@@ -71,7 +71,7 @@ def test_registration_toggle_admin_add_restart(world):
     again = world(users=w.users)
     assert not again.client().get("/api/registration").json()["enabled"]
     user = again.studio.config.users["新用户"]
-    assert user.shared and not user.gpu and not user.admin and user.daily == 4
+    assert user.shared and not user.admin and user.daily == 4
     assert login(again, user.name).status_code == 200
     assert again.client("管理员").post(SWITCH, json={"enabled": True}).status_code == 200
     register(again)
@@ -93,7 +93,7 @@ def test_username_required_and_password_reset(world):
 
 
 def test_permissions_submission_and_defaults(world):
-    w = world()
+    w = world(stock=False)
     gate = Gate()
     w.studio.http = gate.http()
     admin = w.client("管理员")
@@ -102,26 +102,20 @@ def test_permissions_submission_and_defaults(world):
     c = register(w)
     target = url(admin)
     info = c.get("/api/state").json()
-    assert info["channels"] == [] and info["shared_channels"]["configured"] and info["access"]["gpu_enabled"]
-    assert not info["use_gpu"] and not info["online"] and SITE not in str(info)
-    assert post(c).status_code == 403
+    assert info["channels"] == [] and info["shared_channels"]["configured"]
+    assert not info["online"] and SITE not in str(info)
     assert not info["access"]["personal"] and "联系管理员" in info["offline_reason"]
-    for route in ("gpu", shared):
-        assert post(c, channel=route).status_code == 403
-        assert c.post(PATH + "/default", json={"channel": "" if route == "gpu" else route}).status_code in (400, 403)
-    assert not w.backend.seen and not gate.orders
-    assert admin.post(target, json={"gpu": True}).status_code == 200
-    assert c.post(PATH + "/default", json={"channel": ""}).status_code == 200
-    assert finished(c, submit(c, channel="gpu"))
-    assert post(c, channel=shared).status_code == 403
-    assert admin.post(target, json={"gpu": False, "shared": True}).status_code == 200
     assert post(c).status_code == 403
+    assert post(c, channel="gpu").status_code == 409
+    assert post(c, channel=shared).status_code == 403
+    assert c.post(PATH + "/default", json={"channel": shared}).status_code == 403
+    assert not gate.orders
+    assert admin.post(target, json={"gpu": True}).status_code == 400
+    assert admin.post(target, json={"shared": True}).status_code == 200
     assert c.post(PATH + "/default", json={"channel": shared}).status_code == 200
     assert finished(c, submit(c))["channel"] == shared
     assert admin.post(target, json={"shared": False}).status_code == 200
     assert post(c).status_code == 403
-    w.studio.prefs.set_use_gpu(False)
-    assert post(c, channel=shared).status_code == 403
     enable_and_connect(w)
     assert c.post(PATH, json=CONFIG).status_code == 200
     assert finished(c, submit(c))["channel"] == "personal"
@@ -163,9 +157,9 @@ def test_fixed_account_overrides_and_admin_protection(world):
     target, root = url(admin, "小明"), url(admin, "管理员")
     assert admin.post(root, json={"disabled": True}).status_code == 403
     assert admin.post(root + "/delete").status_code == 403
-    assert admin.post(target, json={"gpu": False, "daily": None}).status_code == 200
+    assert admin.post(target, json={"daily": None}).status_code == 200
     info = c.get("/api/state").json()
-    assert not info["use_gpu"] and info["today"]["limit"] is None
+    assert info["today"]["limit"] is None
     assert admin.post(target + "/delete").status_code == 200
     assert c.get("/api/state").status_code == 401
     w.studio.stop()
@@ -212,25 +206,25 @@ def test_broken_file_stops_startup(tmp_path):
 
 
 def test_permission_rechecked_after_upload(world, monkeypatch):
-    import gateway
+    import media
     w = world()
     c, admin = w.client("小明"), w.client("管理员")
     target = url(admin, "小明")
-    decode = gateway.read_image
+    decode = media.read_image
 
     def during_decode(data):
-        assert admin.post(target, json={"gpu": False}).status_code == 200
+        assert admin.post(target, json={"shared": False}).status_code == 200
         return decode(data)
 
-    monkeypatch.setattr(gateway, "read_image", during_decode)
-    assert post(c, channel="gpu").status_code == 403
+    monkeypatch.setattr(media, "read_image", during_decode)
+    assert post(c).status_code == 403
     assert not w.studio.jobs and not w.backend.seen
 
 
 def test_admin_list_reports_quota_in_five_second_units(world):
     w = world()
     admin, c = w.client("管理员"), register(w)
-    assert admin.post(url(admin), json={"gpu": True, "daily": 2}).status_code == 200
+    assert admin.post(url(admin), json={"shared": True, "daily": 2}).status_code == 200
     finished(c, submit(c, seconds="10"))
     row = next(r for r in admin.get(USERS).json()["users"] if r["name"] == "阿花")
     assert row["today"] == row["daily"] == 2

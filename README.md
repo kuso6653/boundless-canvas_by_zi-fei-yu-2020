@@ -6,7 +6,7 @@
 
 文字、图片和视频可分别选择管理员共享接口或个人接口。视频支持 MiniMax H3 网关、JSON 视频任务、Grok Imagine 和 Seedance 方舟协议。模型能否生成取决于服务商的实际路由和账号权限。
 
-[![FastAI · MiniMax H3 参考价每秒 0.08 元，点击注册](docs/assets/fastai-banner.png)](https://www.fastaitoken.com/register?aff=R77459FR9JU6&utm=video)
+[![FastAI · MiniMax H3 参考价每秒 0.07 元，点击注册](docs/assets/fastai-banner.png)](https://www.fastaitoken.com/register?aff=R77459FR9JU6&utm=video)
 
 本项目使用 [FastAI](https://www.fastaitoken.com/register?aff=R77459FR9JU6&utm=video) 调试视频接口，录屏中的两段列车视频由 MiniMax H3 Time 生成。
 
@@ -24,7 +24,7 @@ https://github.com/user-attachments/assets/f8628ac0-dbfe-48d3-bb9a-ca83527ce2eb
 
 ## 快速开始
 
-**升级到 v1.0.0** 请先看[升级与备份说明](deploy/README.md#从旧版升级)。网站已改为纯接口生成，原先选择显卡的用户需要重新选择视频接口。首次安装可直接克隆仓库。
+**升级到 v2.0.0 前，请先停服并备份整个数据卷和部署配置。** 首次启动会加密共享视频接口密钥，回退到旧版需要恢复升级前的备份。端口默认只绑定本机，详见[升级与备份说明](deploy/README.md#从旧版升级)。首次安装可直接克隆仓库。
 
 ```sh
 git clone https://github.com/zi-fei-yu-2020/boundless-canvas.git
@@ -122,7 +122,7 @@ http://127.0.0.1:18117
 
 ## 画布续拍
 
-1. 在电脑上打开画布，用「加图片」导入首帧，或点「加作品」放入已有视频。左键拖动图片，右键单击图片打开生成面板，双击图片预览。
+1. 在电脑上打开画布，用「加图片」导入首帧，或点「加作品」放入已有视频。点一下图片选中，再点「生成视频」打开生成面板（右键单击也可以）。双击图片预览。手机上只能查看和连播。
 2. 选中视频，点「接着拍」提取尾帧。也可以在预览中暂停，指定从哪一帧开始续拍。
 3. 选中喜欢的视频，点「加进故事」，在下方拖动片段调整顺序。点「连起来看」预览，再点「导出成一条」。
 
@@ -143,7 +143,7 @@ http://127.0.0.1:18117
 
 「批量生成」可分别优化图片提示词、生成首帧和生成视频。先预览计划，核对模型、镜头数和费用，再确认执行。
 
-下图中第 1、3 镜可以先做，第 2 镜需要接第 1 镜尾帧。收取并采用第 1 镜的视频后，在「批次记录」中点「按采用版继续」。如果某镜明确失败，可只重试失败项。
+下图中第 1、3 镜可以先做，第 2 镜需要接第 1 镜尾帧。第 1 镜做好后，在「批次记录」中点「收取、采用并接着生成」，第 2 镜会自动接着做。如果某镜明确失败，可只重试失败项。
 
 ![纸船三镜批量计划，第 2 镜等待第 1 镜尾帧](docs/screenshots/batch.png)
 
@@ -217,7 +217,9 @@ JSON 视频任务通过 `POST /v1/videos` 发送 `input_reference` 和 `content`
 
 ![编辑用户的密码、每日额度、共享接口权限](docs/screenshots/user-edit.png)
 
-停用账号会注销已有登录。重置密码会清除该用户的个人接口和默认选择。删除前需等任务结束，删除后保留已有作品和画布，原用户名不能再次注册。
+普通用户可在「我的配置」修改自己的密码，个人接口配置保留。图片、角色和场景在素材库里删除，仍被画布或设定使用时会提示在哪里。
+
+停用账号会注销已有登录。管理员重置密码会清除该用户的个人接口和默认选择。删除前需等任务结束，删除后保留已有作品和画布，原用户名不能再次注册。
 
 ### 手机管理
 
@@ -230,7 +232,7 @@ JSON 视频任务通过 `POST /v1/videos` 发送 `input_reference` 和 `content`
 
 ## 生成参数与费用
 
-**视频接口**　时长和分辨率取决于模型。系统根据裁剪后的首帧选择模型支持的接近比例，输出尺寸以生成结果为准。页面金额为预估，实际扣费以服务商为准。断线后系统不会自动重复下单。已有服务商任务号时，重启后会继续查询结果。取消站内任务不保证服务商停止计费。
+**视频接口**　时长和分辨率取决于模型。系统根据裁剪后的首帧选择模型支持的接近比例，输出尺寸以生成结果为准。页面金额为预估，实际扣费以服务商为准。断线后系统不会自动重复下单。已有服务商任务号时，重启后会继续查询结果。生成请求发出后不能取消；对方接了单但本站没取到成片时，点「重新取片」即可，不另外下单。
 
 ## 视频接口对接
 
@@ -306,9 +308,9 @@ Content-Type: application/json
 
 ## 开发与发布
 
-- [服务端](src/) 的入口为 `gateway.py`，本地预览用 `dev_server.py`。个人供应商管理在 `suppliers.py`，文字和图片协议在 `providers.py`，视频协议在 `channels.py` 和 `video_protocols.py`。画布、分镜和批次分别在 `boards.py`、`board_shots.py` 和 `shot_batches.py`。
+- [服务端](src/) 的入口为 `gateway.py`（容器里先经过 `entry.py`），本地预览用 `dev_server.py`。任务处理在 `studio.py`，网页接口按用途分在 `routes_*.py`。个人供应商管理在 `suppliers.py`，文字和图片协议在 `providers.py`，视频协议在 `channels.py` 和 `video_protocols.py`。画布、分镜和批次分别在 `boards.py`、`board_shots.py` 和 `shot_batches.py`。
 - [前端页面](src/web/) 的样式和脚本分别位于 `static/css/` 和 `static/js/`。修改文案后可用 [字体脚本](scripts/build_font.py) 更新字形，详见 [字体授权](src/web/static/font/OFL.txt)。
 - [测试](tests/) 在仓库根目录运行 `python -m pytest tests -q`，依赖安装见 [部署指南](deploy/README.md)。[演示录像](docs/demo/) 和 [页面截图](docs/screenshots/) 存在 `docs/`。
 - `work/` 保存本机配置和验证数据，默认预览实例在 `work/local/`，可用 `H3_DEV_HOME` 指定独立实例。该目录不进入 Git 和 Docker 镜像。
 
-每次推送到 `main`，[发布工作流](.github/workflows/image.yml) 会构建 `ghcr.io/zi-fei-yu-2020/boundless-canvas` 镜像，递增版本号并更新 `latest`。在 [Releases](https://github.com/zi-fei-yu-2020/boundless-canvas/releases) 可以查看各版更新记录、镜像拉取命令和部署说明。
+每次推送到 `main`，[发布工作流](.github/workflows/image.yml) 会先运行测试和镜像冒烟检查，通过后构建 `ghcr.io/zi-fei-yu-2020/boundless-canvas` 镜像，递增版本号并更新 `latest`。在 [Releases](https://github.com/zi-fei-yu-2020/boundless-canvas/releases) 可以查看各版更新记录、镜像拉取命令和部署说明。

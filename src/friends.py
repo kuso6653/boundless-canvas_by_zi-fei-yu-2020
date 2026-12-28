@@ -22,7 +22,6 @@ class User:
     disabled: bool
     daily: int | None
     admin: bool
-    gpu: bool = True
     shared: bool = True
     id: str = ""
     joined: float | None = None
@@ -38,7 +37,7 @@ class User:
     budget_usd: int | None = None
 
 
-SWITCHES = ("gpu", "shared", "shared_text", "shared_image", "count_personal", "disabled")
+SWITCHES = ("shared", "shared_text", "shared_image", "count_personal", "disabled")
 CAPS = ("text_daily", "image_daily", "video_daily", "budget_cny", "budget_usd")
 
 
@@ -153,7 +152,7 @@ class Friends:
         if "password" not in body or (public and set(body) != {"password"}):
             raise Fail(400, "请填写用户名和密码。")
         row = dict(id=secrets.token_hex(12), name=name, joined=time.time(), disabled=False,
-                   daily=config.default_daily, gpu=False, shared=False)
+                   daily=config.default_daily, shared=False)
         row.update(changes(body))
         with self.lock:
             if public and not self.registration:

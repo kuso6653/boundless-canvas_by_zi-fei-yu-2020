@@ -31,36 +31,11 @@ def test_long_ones_use_more_of_the_day(world):
     finished(c, submit(c, seconds="10"))
     assert c.get("/api/state").json()["today"] == {"used": 2, "limit": 3}
     r = post(c, seconds="10")
-    assert r.status_code == 429 and "算 2 条，今天只剩 1 条" in r.json()["error"]
+    assert r.status_code == 429 and "算 2 份额度，今天只剩 1 份" in r.json()["error"]
     finished(c, submit(c))
     assert "已经用完" in post(c).json()["error"]
     submit(boss, seconds="10")
     assert boss.get("/api/state").json()["today"] == {"used": 1, "limit": None}     # 不限的人看到的是真实条数
-
-
-def test_estimate_grows_with_length(world):
-    w = world(backend=FakeBackend(hold=True))
-    c = w.client("小明")
-    wide = c.get("/api/state").json()["tiers"][0]["shapes"][0]
-    assert wide["seconds"] == wide["times"]["5"] == 277 and "15" not in wide["times"]
-    assert wide["times"]["10"] == pytest.approx(821, rel=0.02)          # A100 80GB 实测
-    a = submit(c, seconds="10")
-    until(lambda: w.studio.running == a)
-    b = submit(c)
-    assert job(c, b)["wait_s"] > 800
-    w.backend.release(2)
-    finished(c, b)
-
-
-def test_lengths_learn_apart_and_old_records_still_count(tmp_path):
-    path, backend = tmp_path / "eta.json", FakeBackend()
-    path.write_text(json.dumps({"version": 2, "backend": "fake", "scale": 1, "runs": {"1344x768@20": [[300, 13]] * 3}, "colds": []}))
-    eta = g.Eta(path, backend)
-    before = eta.total(1344, 768, 20, 10)
-    assert eta.total(1344, 768, 20) == 300
-    for _ in range(3):
-        eta.learn(1344, 768, 20, 900, 25, None, 10)
-    assert before != 900 and g.Eta(path, backend).total(768, 1344, 20, 10) == 900 and eta.total(1344, 768, 20) == 300
 
 
 def test_job_saved_before_lengths_existed(world, tmp_path):
@@ -98,12 +73,3 @@ def test_measured_length_survives_restart_and_old_jobs(world, tmp_path):
     again = world(folder=folder, users=w.users)
     restored = job(again.client("小明"), key)
     assert restored["seconds"] == 10 and restored["actual_seconds"] == result["actual_seconds"]
-
-
-def test_mock_makes_the_length_asked(tmp_path):
-    av = pytest.importorskip("av")
-    from PIL import Image
-    Image.new("RGB", (160, 96), "red").save(tmp_path / "a.png")
-    g.mock_video(tmp_path / "a.png", 160, 96, tmp_path / "a.mp4", False, 10)
-    with av.open(str(tmp_path / "a.mp4")) as box:
-        assert box.streams.video[0].frames == 243

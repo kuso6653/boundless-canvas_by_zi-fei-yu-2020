@@ -71,7 +71,8 @@ def test_shot_preview_and_explicit_run(world):
     assert still["sources"] == [ref] and "站台" in still["prompt"] and "鸟鸣" not in still["prompt"]
     video = {**args, "operation": "video", "id": movie["id"], "revision": movie["revision"]}
     plan = c.post(path + "/plan", json=video).json()
-    assert all(word in plan["prompt"] for word in ["黄昏", "停车", "鸟鸣", "到了", "推近", "中景", "油画", "水印", "16:9"])
+    assert all(word in plan["prompt"] for word in ["黄昏", "停车", "鸟鸣", "到了", "推近", "中景", "油画", "水印"])
+    assert "16:9" in still["prompt"] and "16:9" not in plan["prompt"]       # 视频的画幅由首帧决定
     assert "素描" not in plan["prompt"] and plan["first"] == first
     assert c.post(path + "/shot-video", json={**video, "rev": 1}).status_code == 409
     assert c.post(path + "/shot-video", json={**video, "id": "gpu"}).status_code == 409

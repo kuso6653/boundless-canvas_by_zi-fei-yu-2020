@@ -1,0 +1,20 @@
+annotated-doc==0.0.7
+annotated-types==0.9.0
+anyio==4.16.0
+av==18.0.0
+cffi==2.1.1 ; platform_python_implementation != 'PyPy'
+click==8.5.1
+cryptography==46.0.6
+fastapi==0.135.3
+h11==0.16.0
+idna==3.22
+numpy==2.4.4
+pillow==12.1.1
+pycparser==3.12 ; implementation_name != 'PyPy' and platform_python_implementation != 'PyPy'
+pydantic==2.14.4
+pydantic-core==2.50.5
+python-multipart==0.0.22
+starlette==1.0.0
+typing-extensions==4.16.0
+typing-inspection==0.4.5
+uvicorn==0.43.0

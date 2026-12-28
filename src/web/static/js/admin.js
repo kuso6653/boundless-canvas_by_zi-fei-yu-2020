@@ -1,7 +1,7 @@
 "use strict";
 // 管理页：概况、视频接口、出片方式、大家的任务。
 let timer = 0, misses = 0, channels = null, channelsAt = -Infinity, members = null, membersAt = -Infinity;
-let show = "all", owner = "";
+let show = "all", owner = "", page = 1, tasks = null, tasksTicket = 0;
 const checks = {};          // 这个页面里刚测的，没有就用服务器记着的上一次
 
 function say(text) {        // 哪里出错都显示在最上面这一处
@@ -19,25 +19,40 @@ async function read(url) {
   return reply.json();
 }
 
+async function loadTasks() {
+  const ticket = ++tasksTicket;
+  const data = await read("/api/admin/jobs?" + new URLSearchParams({ page, show, owner }));
+  if (ticket !== tasksTicket) return;
+  tasks = data;
+  page = data.page;
+}
+
+function reloadTasks() {
+  loadTasks().then(() => { drawStats(); drawJobs(); }).catch(() => say("任务列表没读到，请稍后再试。"));
+}
+
 async function poll() {
   clearTimeout(timer);
   try {
-    state = initialState() || await read("/api/state?everyone=1");
+    const first = initialState();
+    state = first || await read("/api/state?summary=1");
     stateAt = performance.now();
-    misses = 0;
-    if (state.admin_channels) {
-      channels = state.admin_channels;
-      members = state.directory.users.filter((u) => !u.admin);
+    if (first) {
+      channels = first.admin_channels;
+      members = first.directory.users.filter((u) => !u.admin);
+      tasks = first.tasks;
       channelsAt = membersAt = stateAt;
       drawChannels();
     } else {
+      await loadTasks();
       if (!channels || performance.now() - channelsAt > 20000) { await loadChannels(); channelsAt = performance.now(); }
       if (performance.now() - membersAt > 15000) { members = (await read("/api/admin/users")).users.filter((u) => !u.admin); membersAt = performance.now(); }
     }
+    misses = 0;
   } catch { misses++; }
   render();
   clearTimeout(timer);
-  timer = setTimeout(poll, document.hidden ? 15000 : 3000);
+  timer = setTimeout(poll, document.hidden ? 30000 : tasks?.running || misses ? 3000 : 10000);
 }
 
 function render() {
@@ -84,16 +99,11 @@ function press(text, action, ask) {
 
 // ---------- 概况 ----------
 
-const jobsNow = () => state.jobs.filter((j) => !j.gone);
-
 function drawStats() {
-  const jobs = jobsNow(), midnight = new Date().setHours(0, 0, 0, 0) / 1000;
-  const today = jobs.filter((j) => j.created >= midnight), count = (list, status) => list.filter((j) => j.status === status).length;
+  if (!tasks) return;
   const on = (channels || []).filter((c) => c.enabled).length, online = (members || []).filter((f) => !f.disabled && Date.now() / 1000 - (f.seen || 0) < 75).length;
-  const many = state.jobs.length >= 60 && today.length === jobs.length ? "起" : "";
-  const bals = (channels || []).map((c) => c.balance).filter((v) => v != null);
-  const rows = [["正在做", count(jobs, "running"), "接口直接提交"], ["今天做好", count(today, "done") + many, `共提交 ${today.length} 条`],
-    ["今天没做成", count(today, "failed"), ""], ["启用的接口", on, bals.length ? `余额 ${bals[0]}` : `共 ${(channels || []).length} 个`], ["用户在线", online, `共 ${(members || []).length} 人`]];
+  const rows = [["正在做", tasks.running, ""], ["今天做好", tasks.today.done, `共提交 ${tasks.today.total} 条`],
+    ["今天没做成", tasks.today.failed, ""], ["启用的接口", on, `共 ${(channels || []).length} 个`], ["用户在线", online, `共 ${(members || []).length} 人`]];
   repaint($("stats"), rows, () => rows.map(([name, value, more]) => el("div", {}, el("dt", { textContent: name }), el("dd", {}, String(value), el("small", { textContent: more })))));
 }
 
@@ -102,7 +112,7 @@ function drawStats() {
 function drawMembers() {
   if (!members) return;
   const now = Date.now() / 1000, rows = [...members].sort((a, b) => a.disabled - b.disabled || (b.seen || 0) - (a.seen || 0)).slice(0, 6)
-    .map((f) => ({ name: f.name, off: f.disabled, on: !f.disabled && now - (f.seen || 0) < 75, note: f.disabled ? "已停用" : `今天 ${f.today}/${f.daily ?? "不限"} 条` }));
+    .map((f) => ({ name: f.name, off: f.disabled, on: !f.disabled && now - (f.seen || 0) < 75, note: f.disabled ? "已停用" : f.daily == null ? `今天用了 ${f.today} 份` : `今天用了 ${f.today}/${f.daily} 份` }));
   repaint($("member-list"), [rows, members.length], () => (rows.length ? [
     el("ul", {}, ...rows.map((f) => el("li", { className: f.off ? "off" : f.on ? "on" : "" }, el("b", { textContent: f.name }), el("span", { textContent: f.on ? `在线，${f.note}` : f.note })))),
     ...(members.length > rows.length ? [el("p", { className: "fact", textContent: `还有 ${members.length - rows.length} 人` })] : []),
@@ -111,64 +121,70 @@ function drawMembers() {
 
 // ---------- 任务 ----------
 
-const STATUS = { queued: "排队", running: "正在做", done: "做好了", failed: "没做成", cancelled: "已取消" };
+const STATUS = { running: "正在做", done: "做好了", failed: "没做成", cancelled: "已取消" };
 const FILTERS = [["all", "全部"], ["active", "进行中"], ["done", "做好了"], ["failed", "没做成"]];
-const PHASES = { preparing: "正在提交", remote: "对方正在做", fetching: "正在取回成片" };
-const fits = (j, what) => what === "all" || (what === "active" ? active(j) : j.status === what);
+const PHASES = { preparing: "正在提交", remote: "服务商生成中", fetching: "正在取回成片" };
 
 function progress(j) {
   if (j.stopping) return "正在取消";
-  const rest = j.remaining_s ? `，还要约 ${span(left(j.remaining_s))}` : j.status === "running" ? "，比平时久一些" : "";
-  if (j.status === "queued") return j.error || (j.hold ? HOLD[j.hold].why : `前面 ${j.ahead} 条${rest}`);
-  const percent = j.steps ? Math.round((j.step / j.steps) * 100) : 0;
-  return `${j.channel ? PHASES[j.phase] || "正在做" : percent ? "正在生成" : "正在准备"}${percent ? ` ${percent}%` : ""}${rest}`;
+  const rest = j.remaining_s ? `，预计还要 ${span(left(j.remaining_s))}` : "";
+  return `${PHASES[j.phase] || "正在做"}${j.step ? ` ${j.step}%` : ""}${rest}`;
 }
 
 function taskRow(j) {
-  const doing = j.status === "running", percent = doing && j.steps ? (j.step / j.steps) * 100 : 0;
+  const doing = j.status === "running";
   const how = el("div", { className: "how" }, el("span", { className: `pill ${j.status}`, textContent: STATUS[j.status] || j.status }));
-  if (active(j)) how.append(el("small", { className: "live", textContent: progress(j), title: progress(j) }));
-  if (doing) how.append(el("div", { className: "ruler" })), how.lastChild.style.setProperty("--done", percent);
+  if (doing) {
+    how.append(el("small", { className: "live", textContent: progress(j), title: progress(j) }), el("div", { className: "ruler" }));
+    how.lastChild.style.setProperty("--done", j.step || 0);
+  }
   if (j.status === "failed" && j.error) how.append(el("p", { className: "why", textContent: j.error, title: j.error }));
-  if (j.status === "done") how.append(el("small", { textContent: `用了 ${span(j.took_s || 1, true)}${j.silent ? "，没有声音" : ""}` }));
+  if (j.status === "done") how.append(el("small", { textContent: [j.took_s && `用了 ${span(j.took_s, true)}`, j.silent && "没有声音"].filter(Boolean).join("，") }));
   const shot = el(j.video ? "a" : "div", { className: "shot" }, el("img", { src: media(j, "frame"), alt: "", loading: "lazy" }));
   if (j.video) Object.assign(shot, { href: media(j, "video"), target: "_blank", rel: "noopener", ariaLabel: "看这条" });
   const acts = el("div", { className: "acts" });
   if (j.video) acts.append(el("a", { className: "quiet", href: `${media(j, "video")}?download=1`, textContent: "下载" }));
-  if (j.sent && j.status === "running") how.append(el("small", { textContent: "已经提交，不能中断" }));
-  else if (active(j) && !j.stopping) acts.append(press("取消", async () => { await send(`/api/jobs/${j.id}/cancel`); await poll(); }, "确定取消？"));
-  else if (!active(j)) acts.append(press("删除", async () => { await send(`/api/jobs/${j.id}/delete`); await poll(); }, "确定删除？"));
+  if (doing && j.sent) how.append(el("small", { textContent: "已经发给服务商，不能取消" }));
+  else if (doing && !j.stopping) acts.append(press("取消", async () => { await send(`/api/jobs/${j.id}/cancel`); await poll(); }, "确定取消？"));
+  if (j.refetch) acts.append(press("重新取片", async () => { await send(`/api/jobs/${j.id}/refetch`); await poll(); }));
+  if (!doing) acts.append(press("删除", async () => { await send(`/api/jobs/${j.id}/delete`); await poll(); }, "确定删除？"));
   return el("article", {}, shot,
-    el("div", {}, el("p", { className: "words", textContent: j.prompt || "（没有写要求）", title: j.prompt })),
+    el("div", {}, el("p", { className: "words", textContent: brief(j.prompt) || "（没有写要求）", title: j.prompt })),
     how, el("div", {}, el("strong", { textContent: j.owner }), el("small", { textContent: day(j.created * 1000) })),
-    el("div", {}, el("span", { className: "sub", textContent: j.channel_name || "历史任务" }), el("small", { textContent: `${j.seconds} 秒，${j.out_label || `${j.width}×${j.height}`}` })), acts);
+    el("div", {}, el("span", { className: "sub", textContent: j.channel_name || "历史任务" }), el("small", { textContent: `${j.seconds} 秒，${j.out_label || j.tier_label}` })), acts);
 }
 
 function drawJobs() {
-  const all = jobsNow(), owners = [...new Set(all.map((j) => j.owner))];
-  if (owner && !owners.includes(owner)) owner = "";
-  const mine = all.filter((j) => !owner || j.owner === owner), rows = mine.filter((j) => fits(j, show));
+  if (!tasks) return;
+  const rows = tasks.jobs;
   const filter = $("job-filter");
   if (!filter.querySelector("label")) {
     filter.append(...FILTERS.map(([id, name]) => {
       const radio = el("input", { type: "radio", name: "show", value: id, checked: id === show });
-      radio.addEventListener("change", () => { show = id; drawJobs(); });
+      radio.addEventListener("change", () => { show = id; page = 1; reloadTasks(); });
       return el("label", {}, radio, el("span", {}, name, el("b")));
     }));
   }
-  filter.querySelectorAll("b").forEach((node, i) => { node.textContent = mine.filter((j) => fits(j, FILTERS[i][0])).length; });
+  filter.querySelectorAll("b").forEach((node, i) => { node.textContent = tasks.counts[FILTERS[i][0]]; });
   const pick = $("job-owner");
-  if (pick !== document.activeElement) repaint(pick, owners, () => [el("option", { value: "", textContent: "所有人" }), ...owners.map((o) => el("option", { value: o, textContent: o }))]);
+  if (pick !== document.activeElement) repaint(pick, tasks.owners, () => [el("option", { value: "", textContent: "所有人" }), ...tasks.owners.map((o) => el("option", { value: o, textContent: o }))]);
   pick.value = owner;
-  const facts = rows.map((j) => [j.id, j.status, j.stopping, j.step, j.phase, j.ahead, j.hold, j.error, j.sent, j.video, !!j.remaining_s]);
-  repaint($("jobs"), [show, owner, facts], () => (rows.length ? [
+  const facts = rows.map((j) => [j.id, j.status, j.stopping, j.step, j.phase, j.error, j.sent, j.video, j.refetch, !!j.remaining_s]);
+  const any = tasks.counts.all || owner;
+  repaint($("jobs"), [show, owner, tasks.page, facts], () => (rows.length ? [
     el("div", { className: "head" }, ...["画面", "要求", "进展", "谁做的", "怎么做的", ""].map((t) => el("span", { textContent: t }))), ...rows.map(taskRow),
-  ] : [el("div", { className: "empty" }, el("strong", { textContent: all.length ? "没有符合的任务" : "还没有任务" }), all.length ? "换一个筛选看看。" : "有人提交以后会出现在这里，能看进展、取消和下载。")]));
+  ] : [el("div", { className: "empty" }, el("strong", { textContent: any ? "没有符合的任务" : "还没有任务" }), any ? "换一个筛选看看。" : "有人提交以后会出现在这里，能看进展、取消和下载。")]));
   const live = rows.filter(active);
   $("jobs").querySelectorAll(".live").forEach((node, i) => { if (live[i]) node.textContent = progress(live[i]); });
+  $("task-pages").hidden = tasks.pages < 2;
+  $("task-page").textContent = `${tasks.page} / ${tasks.pages}`;
+  $("task-prev").disabled = tasks.page <= 1;
+  $("task-next").disabled = tasks.page >= tasks.pages;
 }
 
-$("job-owner").addEventListener("change", (e) => { owner = e.target.value; drawJobs(); });
+$("job-owner").addEventListener("change", (e) => { owner = e.target.value; page = 1; reloadTasks(); });
+$("task-prev").addEventListener("click", () => { page = tasks.page - 1; reloadTasks(); });
+$("task-next").addEventListener("click", () => { page = tasks.page + 1; reloadTasks(); });
 
 // ---------- 视频接口 ----------
 
@@ -204,11 +220,12 @@ function channelRow(c) {
   if (typeof got?.ok === "boolean") line.dataset.ok = got.ok ? "yes" : "no";
   return el("article", { className: c.enabled ? "" : "off" },
     el("div", {}, el("strong", { textContent: c.name, title: c.name }), el("small", { textContent: new URL(c.base_url).host, title: c.base_url })),
-    el("div", {}, el("span", { className: "model", textContent: c.model || "没有填模型" }), el("small", { textContent: `密钥 ${c.api_key}` })),
-    el("span", { className: "sub", textContent: `约 ${span(c.typical_s)}` }), line,
+    el("div", {}, el("span", { className: "model", textContent: c.model || "没有填模型" }),
+      el("small", { textContent: [`密钥 ${c.api_key}`, c.balance != null && `余额 ${c.balance}`].filter(Boolean).join("，") })),
+    el("span", { className: "sub", textContent: c.learned ? `约 ${span(c.typical_s)}` : "还没有记录" }), line,
     el("label", { className: "switch" }, flip),
     el("div", { className: "acts" }, press("测试", () => check(c.id)), press("修改", () => openSheet(c)),
-      press("删除", async () => { await send(`/api/admin/channels/${c.id}/delete`); await loadChannels(); }, "确定？")));
+      press("删除", async () => { await send(`/api/admin/channels/${c.id}/delete`); await loadChannels(); }, "删除接口？")));
 }
 
 function drawChannels() {
@@ -329,7 +346,7 @@ form.addEventListener("submit", async (event) => {
   });
 }
 $("logout").addEventListener("click", async () => {
-  try { await send("/api/logout"); location.replace("/login"); } catch (e) { say(e.message); }
+  try { await signOut(); } catch (e) { say(e.message); }
 });
 document.addEventListener("visibilitychange", () => { if (!document.hidden) poll(); });
 poll();

@@ -94,7 +94,7 @@ def plan(board, profiles, target, operation, draft):
     if draft.strip():
         parts.append(draft.strip())
     for field, label in (("prompt", "补充要求"), ("style", "风格"), ("ratio", "构图比例"), ("negative", "避免")):
-        if field in settings:
+        if field in settings and not (field == "ratio" and operation == "video"):
             parts.append(label + " " + settings[field])
     prompt = "\n".join(parts)
     if len(prompt) > 5000:

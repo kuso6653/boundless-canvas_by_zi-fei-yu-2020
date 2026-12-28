@@ -6,14 +6,16 @@ import time
 
 import board_shots
 import channels
-import h3core
+import media
 import providers
 import usage
 from basics import Fail
 from boards import MAX_CARDS
 from screenplay import check, digest
 
-TTL = 600
+TTL = 600                   # 预览出的计划和报价，多久内可以确认
+RUN_TTL = 12 * 3600         # 确认以后，衔接镜头和排队项多久内可以继续
+PARALLEL = 3                # 同一个人的批量任务最多同时进行几项，避免触发服务商限流
 ACTIVE = ("waiting", "pending", "sending", "running")
 CATEGORIES = {"text": "文字", "image": "图片", "video": "视频"}
 
@@ -68,11 +70,17 @@ class Batches:
     def sync(self, batch):
         changed = False
         for item in batch["items"]:
-            retired = self.studio.api_only and item.get("model", {}).get("id") == "gpu"
+            retired = item.get("model", {}).get("id") == "gpu"
             if item["status"] == "waiting" and (retired or batch["expires"] <= time.time() or batch["board"] not in self.boards.boards):
                 self.studio.usage.finish(item["attempt"], "cancelled", "计划失效，未派发", reserved_only=True)
                 item.update(status="cancelled", reason="计划失效，已释放预留，请重新预览")
                 changed = True
+            # 「待核实」的视频可能后来重新取片成功了，跟着更新
+            if item["status"] == "unknown" and item.get("job"):
+                job = self.studio.jobs.get(item["job"])
+                if job and not job.deleted and job.status in ("running", "done"):
+                    item.update(status=job.status, reason="")
+                    changed = True
             if item["status"] != "running":
                 continue
             job = self.studio.jobs.get(item["job"])
@@ -81,7 +89,7 @@ class Batches:
             elif job.status == "done":
                 item.update(status="done")
             elif job.status in ("failed", "cancelled"):
-                definite = not job.channel or job.rejected
+                definite = not job.channel or job.rejected or not (job.sent or job.remote)
                 item.update(status="failed" if definite else "unknown",
                             reason=job.error if definite else "接收或扣费状态待核实，请检查服务商记录。")
             else:
@@ -109,11 +117,7 @@ class Batches:
             if not isinstance(ident, str) or not ident:
                 raise Fail(409, "请先选择" + CATEGORIES[op] + "模型。")
             if op == "video" and ident == "gpu":
-                if self.studio.api_only:
-                    raise Fail(409, "原出片方式已下线，请在分镜或项目设置中重新选择视频接口。")
-                if not user.gpu or not self.studio.prefs.use_gpu or not channels.seconds_ok(None, s["seconds"]):
-                    raise Fail(409, "显卡不可用或不支持该时长。")
-                return dict(id=ident, name="站内显卡", payer="站内额度", revision="", cost=0, price="0", currency="CNY")
+                raise Fail(409, "原出片方式已下线，请在分镜或项目设置中重新选择视频接口。")
             if op == "video":
                 row = self.studio._channel(user, ident)
                 if row and not channels.seconds_ok(row, s["seconds"]):
@@ -132,7 +136,7 @@ class Batches:
             currency, estimate = usage.quote(row, s["seconds"] if op == "video" else 1)
             return dict(id=ident, revision=row.get("revision", ""), name=row.get("name") or "我的接口",
                         currency=currency, price=row.get("price", ""),
-                        max_refs=row.get("max_refs", h3core.REFS_MAX),
+                        max_refs=row.get("max_refs", media.REFS_MAX),
                         reference=[min(prices), max(prices)] if prices else None,
                         model=row.get("model", ""), protocol=row.get("protocol", ""), cost=estimate,
                         payer="个人接口" if personal else "共享接口",
@@ -159,7 +163,7 @@ class Batches:
             base["original"] = s["imagePrompt"]
         if not plan["prompt"]:
             raise Fail(400, "请先填写动作或提示词。")
-        limit = model.get("max_refs", h3core.REFS_MAX) if op == "video" else providers.IMAGE_LIMITS.get(model.get("protocol"), 0)
+        limit = model.get("max_refs", media.REFS_MAX) if op == "video" else providers.IMAGE_LIMITS.get(model.get("protocol"), 0)
         check(len(plan["sources"]) <= limit, "参考图数量超过模型支持范围。")
         return dict(base, model=model, prompt=plan["prompt"], sources=plan["sources"], first=plan["first"],
                     status="waiting" if tail and not base["upstream"] else "pending")
@@ -204,7 +208,7 @@ class Batches:
         totals = {}
         for item in todo:
             model = item["model"]
-            if model["cost"] is not None and model["id"] != "gpu":
+            if model["cost"] is not None:
                 key = model["payer"] + " · " + model["currency"]
                 totals[key] = totals.get(key, 0) + model["cost"]
         return dict(operation=op, items=rows, count=len(todo), seconds=sum(i["seconds"] for i in todo),
@@ -258,7 +262,7 @@ class Batches:
             current = self.build(bid, user, plan["args"])
             if any(plan[k] != v for k, v in current.items()):
                 raise Fail(409, "模型、费用或任务范围发生变化，请重新确认。")
-            batch = dict(plan, confirmed=time.time())
+            batch = dict(plan, confirmed=time.time(), expires=time.time() + RUN_TTL)
             for item in batch["items"]:
                 item["attempt"] = secrets.token_hex(12)
             holds = []
@@ -266,7 +270,7 @@ class Batches:
                 if item["status"] == "skip":
                     continue
                 m = item["model"]
-                payer = "gpu" if m["id"] == "gpu" else "personal" if providers.is_personal(m["id"]) else "shared"
+                payer = "personal" if providers.is_personal(m["id"]) else "shared"
                 op = batch["operation"]
                 holds.append(usage.entry(item["attempt"], op, m, item["seconds"] if op == "video" else 1,
                                          payer, "batch-" + op, batch=key))
@@ -289,9 +293,33 @@ class Batches:
             return self.view(batch)
 
     def launch(self, batch, user):
+        threading.Thread(target=self._drain, args=(batch, user), daemon=True).start()
+
+    def _in_flight(self, owner):
+        """调用方拿着 lock。提交中的，加上还在制作的视频。"""
+        count = 0
+        for batch in self.rows.values():
+            if batch["owner"] != owner:
+                continue
+            for item in batch["items"]:
+                if item["status"] == "sending":
+                    count += 1
+                elif item["status"] == "running":
+                    job = self.studio.jobs.get(item.get("job"))
+                    count += bool(job and job.status == "running")
+        return count
+
+    def _drain(self, batch, user):
+        """按镜头顺序派发，有空位才发下一项。等待中的项目可以随时取消。"""
         for item in batch["items"]:
-            if item["status"] == "pending":
-                threading.Thread(target=self.dispatch, args=(batch, item, user), daemon=True).start()
+            while not self.studio.stopping:
+                with self.lock:
+                    if item["status"] != "pending":
+                        break
+                    if self._in_flight(batch["owner"]) < PARALLEL:
+                        self.dispatch(batch, item, user, claim=True)
+                        break
+                time.sleep(0.2)
 
     def verify(self, batch, item, user):
         b = self.boards.board(batch["board"], user)
@@ -330,20 +358,26 @@ class Batches:
                 self.launch(batch, user)
             return self.view(batch)
 
-    def dispatch(self, batch, item, user):
+    def dispatch(self, batch, item, user, *, claim):
+        """调用方拿着 lock：先核对并占住名额，慢的部分放到单独线程。"""
         op, bid = batch["operation"], batch["board"]
-        sent = False
         try:
-            with self.lock:
-                if item["status"] != "pending":
-                    return
-                b = self.verify(batch, item, user)
-                item["status"] = "sending"
-                self.save(batch)
-                model = item["model"]
-                params = dict(id=model["id"], revision=model["revision"], prompt=item["prompt"],
-                              sources=item["sources"], category=op)
-                plan = dict(board=bid, shot=item["shot"], attempt=item["attempt"], revision=b["rev"])
+            b = self.verify(batch, item, user)
+            item["status"] = "sending"
+            self.save(batch)
+        except Fail as e:
+            return self._settle(batch, item, dict(status="failed", reason=e.message))
+        except Exception:
+            return self._settle(batch, item, dict(status="unknown", reason="未能确定受理状态，请先检查服务商记录。"))
+        model = item["model"]
+        params = dict(id=model["id"], revision=model["revision"], prompt=item["prompt"],
+                      sources=item["sources"], category=op)
+        plan = dict(board=bid, shot=item["shot"], attempt=item["attempt"], revision=b["rev"])
+        threading.Thread(target=self._send, args=(batch, item, user, params, plan), daemon=True).start()
+
+    def _send(self, batch, item, user, params, plan):
+        op, sent = batch["operation"], False
+        try:
             if op == "video":
                 first = item["first"]
                 if item.get("upstream"):
@@ -355,7 +389,7 @@ class Batches:
                         item["tail"] = first
                         self.save(batch)
                 result = self.video(user, params, {**plan, **params, "first": first, "seconds": item["seconds"]},
-                                    item["attempt"], model.get("stamp"))
+                                    item["attempt"], item["model"].get("stamp"))
                 update = dict(status="running", job=result["id"])
             else:
                 sent = True
@@ -366,10 +400,13 @@ class Batches:
         except Exception:
             update = dict(status="unknown", reason="未能确定受理状态，请先检查服务商记录。")
         with self.lock:
-            if update["status"] in ("failed", "unknown"):
-                self.studio.usage.finish(item["attempt"], update["status"], update["reason"], reserved_only=True)
-            item.update(update)
-            self.save(batch)
+            self._settle(batch, item, update)
+
+    def _settle(self, batch, item, update):
+        if update["status"] in ("failed", "unknown"):
+            self.studio.usage.finish(item["attempt"], update["status"], update["reason"], reserved_only=True)
+        item.update(update)
+        self.save(batch)
 
     def mark_rejected(self, key, ident):
         with self.lock:
@@ -381,7 +418,8 @@ class Batches:
                         item.update(status="failed", reason="付款方已核实未受理。")
                         self.save(batch)
 
-    def collect(self, bid, user, key, rev):
+    def collect(self, bid, user, key, rev, adopt=False):
+        """adopt 为真时，还没有采用版的镜头直接采用这次的结果；已经选过的不动。"""
         with self.lock:
             batch = self.get(bid, user, key)
             b = self.boards.board(bid, user)
@@ -413,6 +451,8 @@ class Batches:
                 field = "job" if op == "video" else "asset"
                 cards.append({"id": cid, "type": op, "x": x+360 if source else x, "y": n*340, field: item[field], "from": source})
                 s[op+"s"].append(cid)
+                if adopt and not s[op]:
+                    s[op] = cid
             receipts = {i["attempt"]: True for i in todo}
             self.boards.save(bid, user, copy_board, receipts=receipts)
             for item in todo:

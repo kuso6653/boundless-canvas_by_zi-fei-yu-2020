@@ -25,7 +25,7 @@
 .flow-choice[data-type=generate], .flow-choice[data-type=generate]:hover { background: var(--pine); color: var(--on-pine); }
 .flow-choice[data-type=generate] small { color: var(--on-pine-soft); }
 .flow-hint { color: var(--soft); line-height: 1.6; font-size: 14px; overflow-wrap: anywhere; }
-.flow-inputs { display: grid; gap: 4px; }
+.flow-inputs { display: grid; grid-template-columns: minmax(0, 1fr); gap: 4px; }
 .flow-inputs div { display: flex; justify-content: space-between; align-items: center; background: var(--well); padding-left: 10px; border-radius: 8px; min-height: 32px; }
 .flow-inputs span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 13px; }
 .flow-inputs button { font-size: 13px; }
@@ -42,3 +42,6 @@
   .adders button { font-size: 13px; padding-inline: 7px; }
   .adders .icon { display: none; }
 }
+
+.flow-inputs button { flex: none; }
+.busy-tag { position: absolute; left: 50%; top: 14px; transform: translateX(-50%) scale(var(--steady, 1)); padding: 4px 12px; border-radius: 99px; background: var(--light); color: var(--on-light); font-size: var(--t-xs); font-weight: 600; white-space: nowrap; pointer-events: none; }

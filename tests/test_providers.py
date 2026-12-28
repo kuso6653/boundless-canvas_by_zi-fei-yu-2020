@@ -66,7 +66,7 @@ def generate(a, row):
 
 
 def test_switch_every_category_and_reuse(world):
-    w = world()
+    w = world(stock=False)
     gate, a = ready(w)
     text = save(a, "text")
     image = save(a, "image", reuse=text["id"], api_key="")
@@ -97,12 +97,27 @@ def test_switch_every_category_and_reuse(world):
     assert SITE not in a.get("/api/state").text
     assert KEY not in (w.settings.data / "personal-channels.json").read_text()
     w.studio.stop()
-    restored = world(users=w.users)
+    restored = world(stock=False, users=w.users)
     assert restored.client("小明").get(PATH).json()["defaults"] == original
 
 
+def test_assistant_returns_plain_text():
+    text = "### 提示词\n\n**黄昏**的山谷，`薄雾`弥漫。\n\n- 近景：石桥\n* 远景：雪山\n> 3 * 4 不变"
+    assert providers.plain(text) == "提示词\n黄昏的山谷，薄雾弥漫。\n近景：石桥\n远景：雪山\n3 * 4 不变"
+
+
+def test_picture_ratio_is_written_into_the_request(world):
+    w = world(stock=False)
+    gate, a = ready(w)
+    image = save(a, "image")
+    assert a.post(CREATE, json={**image, "prompt": "山谷", "ratio": "9:16"}).status_code == 200
+    assert "画面比例 9:16" in json.loads(gate.requests[-1][2])["prompt"]
+    assert a.post(CREATE, json={**image, "prompt": "山谷", "ratio": "7:5"}).status_code == 400
+    assert a.get("/api/pictures").json()["items"][0]["prompt"] == "山谷"       # 作品里仍是用户写的原话
+
+
 def test_access_and_rotation(world):
-    w = world()
+    w = world(stock=False)
     gate, a = ready(w)
     b = w.client("小红")
     text = save(a, "text")
@@ -127,7 +142,7 @@ def test_access_and_rotation(world):
 
 
 def test_video_in_flight_keeps_original_connection(world):
-    w = world()
+    w = world(stock=False)
     gate, a = ready(w)
     video = save(a, "video")
     event = threading.Event()
@@ -159,7 +174,7 @@ def test_text_contract(protocol, auth, path):
 
 
 def test_fastai_paths_and_manual_model(world):
-    w = world()
+    w = world(stock=False)
     gate, a = ready(w)
     url = "https://www.fastaitoken.com"
     response = a.post("/api/my-config/catalog", json=config("text", base_url=url))
@@ -177,7 +192,7 @@ def test_fastai_paths_and_manual_model(world):
 
 
 def test_backup_model_edit_does_not_switch_default(world):
-    gate, a = ready(world())
+    gate, a = ready(world(stock=False))
     first = save(a, "text")
     second = save(a, "text", base_url=SECOND)
     assert a.post(PATH + "/save", json={**first, "name": "备用"}).status_code == 200
@@ -196,21 +211,21 @@ def test_no_key_on_image_download():
 
 
 def test_delete_default_requires_explicit_reselection(world):
-    w = world()
+    w = world(stock=False)
     gate, a = ready(w)
-    save(a, "video")
+    kept = save(a, "video")
     video = save(a, "video", base_url=SECOND)
     assert a.post(PATH + "/delete", json=video).status_code == 200
     state = a.get("/api/state").json()
     assert state["needs_choice"] and state["default_channel"] is None
     assert post(a).status_code == 409
     assert not gate.orders and not w.backend.seen
-    assert a.post("/api/my-config/default", json={"channel": ""}).status_code == 200
+    assert a.post("/api/my-config/default", json={"channel": kept["id"]}).status_code == 200
     assert not a.get("/api/state").json()["needs_choice"]
 
 
 def test_restart_resumes_saved_video_without_new_order(world):
-    w = world()
+    w = world(stock=False)
     gate, a = ready(w)
     first = save(a, "video")
     pause = threading.Event()
@@ -222,9 +237,9 @@ def test_restart_resumes_saved_video_without_new_order(world):
         w.studio.stop()
     finally:
         pause.set()
-    until(lambda: jid not in w.studio.api_lives)
+    until(lambda: jid not in w.studio.lives)
     assert len(gate.orders) == 1
-    up = world(users=w.users, start=False)
+    up = world(stock=False, users=w.users, start=False)
     resumed = Provider()
     up.studio.personal_http = resumed.http()
     up.studio.start()

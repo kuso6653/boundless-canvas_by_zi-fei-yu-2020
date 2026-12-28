@@ -78,9 +78,7 @@ def forget_models():
 
 
 def setup(world, gate, users=None, **row):
-    backend = FakeBackend()
-    backend.up = False
-    w = world(backend=backend, users=users)
+    w = world(stock=False, users=users)
     w.studio.http = gate.http()
     admin = w.client("管理员")
     body = {"name": "网关", "base_url": SITE, "kind": "gateway", "model": "h3", "api_key": KEY, **row}
@@ -138,6 +136,33 @@ def test_order_refused_with_reason(world):
     assert "比例不对" in error and "换一个比例" in error and KEY not in error
     gate.order = http_error(SITE, 402, json.dumps({"error": {"code": "insufficient_balance", "message": "余额不足"}}).encode())
     assert finished(c, submit(c, channel=cid), "failed")["error"] == "余额不足"
+
+
+class FlakyStorage(Gate):
+    """存图偶尔报错的网关，前 bad 次上传返回 500。"""
+
+    def __init__(self, bad):
+        super().__init__()
+        self.bad = bad
+
+    def __call__(self, req, timeout=60):
+        if req.full_url.endswith("/api/v1/uploads") and self.bad:
+            self.bad -= 1
+            return Reply(500, {"error": {"code": "upload_storage_failed", "message": "素材存储不可用"}})
+        return super().__call__(req, timeout)
+
+
+def test_flaky_uploads_are_retried_before_ordering(world):
+    gate = FlakyStorage(3)
+    w, _, cid = setup(world, gate)
+    c = w.client("小明")
+    finished(c, submit(c, channel=cid))
+    assert len(gate.orders) == 1
+    gate.bad = 99
+    error = finished(c, submit(c, channel=cid), "failed")["error"]
+    assert "不会扣费" in error and "素材存储不可用" in error and len(gate.orders) == 1
+    entry = c.get("/api/usage").json()["items"][0]
+    assert entry["status"] == "failed" and "没有费用" in entry["reason"]        # 没提交过的不算待核实
 
 
 def test_order_is_never_sent_twice(world):
@@ -202,11 +227,11 @@ def test_restart_picks_up_where_it_left(world, tmp_path):
     jid = submit(c, channel=cid)
     until(lambda: w.studio.jobs[jid].remote and (job(c, jid) or {}).get("step") == 30)
     w.studio.stop()
-    until(lambda: jid not in w.studio.api_lives)
+    until(lambda: jid not in w.studio.lives)
     assert json.loads((w.settings.data / "jobs" / f"{jid}.json").read_text(encoding="utf-8"))["status"] == "running"
 
     again = Gate()
-    up = g.create_app(w.settings, FakeBackend()).state.studio
+    up = g.create_app(w.settings).state.studio
     up.http = again.http()
     up.start()
     try:
@@ -216,10 +241,10 @@ def test_restart_picks_up_where_it_left(world, tmp_path):
         up.stop()
 
 
-def test_shared_jobs_all_reach_gateway_even_with_full_gpu_queue(world):
+def test_shared_jobs_all_reach_gateway(world):
     gate = Gate()
     w, _, cid = setup(world, gate)
-    w.write(limits={"per_user_queue": 0, "total_queue": 0, "daily": 6})
+    w.write(limits={"daily": 6})
     w.reload()
     c = w.client("小明")
     release = threading.Event()
@@ -227,7 +252,7 @@ def test_shared_jobs_all_reach_gateway_even_with_full_gpu_queue(world):
     try:
         ids = [submit(c, channel=cid) for _ in range(6)]
         until(lambda: all(w.studio.jobs[i].remote for i in ids))
-        assert len(gate.orders) == 6 and not w.studio.queue
+        assert len(gate.orders) == 6
         assert post(c, channel=cid).status_code == 429  # 每日额度仍生效
         shown = job(c, ids[0])
         assert shown["sent"] and shown["steps"] == 100 and shown["phase"] == "remote"

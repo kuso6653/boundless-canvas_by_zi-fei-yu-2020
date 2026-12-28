@@ -53,7 +53,7 @@ import uuid
 from io import BytesIO
 from pathlib import Path
 
-import h3core
+import media
 from basics import Fail, write_json
 from usage import price
 import video_protocols as video
@@ -316,50 +316,66 @@ class Prefs:
 
     def __init__(self, path):
         self.path, self._lock = Path(path), threading.Lock()
-        self.use_gpu, self.allow_personal = True, False
+        self.allow_personal = False
         try:
             raw = json.loads(self.path.read_text(encoding="utf-8"))
             if isinstance(raw, dict):
-                self.use_gpu = raw.get("use_gpu", True) is True
                 self.allow_personal = raw.get("allow_personal") is True
         except (OSError, ValueError):
             pass
 
     def update(self, changes):
-        if not changes or changes.keys() - {"use_gpu", "allow_personal"} or not all(
+        if not changes or changes.keys() - {"allow_personal"} or not all(
                 isinstance(value, bool) for value in changes.values()):
             raise Fail(400, "请检查出片设置。")
         with self._lock:
-            data = {"use_gpu": self.use_gpu, "allow_personal": self.allow_personal, **changes}
+            data = {"allow_personal": self.allow_personal, **changes}
             self.path.parent.mkdir(parents=True, exist_ok=True)
             write_json(self.path, data)
-            self.use_gpu, self.allow_personal = data["use_gpu"], data["allow_personal"]
+            self.allow_personal = data["allow_personal"]
             try:
                 os.chmod(self.path, 0o600)
             except OSError:
                 pass
             return data
 
-    def set_use_gpu(self, value):
-        self.update({"use_gpu": value})
-
 
 class Channels:
-    """存在数据目录的 channels.json。密钥只在这里，给网页时打码。"""
+    """存在数据目录的 channels.json。密钥加密后落盘，给网页时打码。"""
 
     LIMIT = 12
+    SEALED = "enc:"
 
-    def __init__(self, path):
-        self.path, self._lock = Path(path), threading.Lock()
+    def __init__(self, path, cipher=None):
+        self.path, self._lock, self.cipher = Path(path), threading.Lock(), cipher
+        self.rows = []
+        if not self.path.exists():
+            return
         try:
-            raw = json.loads(self.path.read_text(encoding="utf-8"))
-            self.rows = raw if isinstance(raw, list) else []
-        except (OSError, ValueError):
-            self.rows = []
+            rows = json.loads(self.path.read_text(encoding="utf-8"))
+            if not isinstance(rows, list):
+                raise ValueError("应当是一个列表")
+            plain = False
+            for row in rows:
+                key = row.get("api_key") or ""
+                if key.startswith(self.SEALED):
+                    row["api_key"] = self.cipher.decrypt(key[len(self.SEALED):].encode()).decode()
+                elif key:
+                    plain = True
+        except Exception as e:
+            # 当成空配置继续运行的话，下一次保存就把原来的接口盖掉了
+            raise RuntimeError(f"{self.path} 读不出来，为避免覆盖原有接口已停止启动。请从备份恢复，或移走这个文件。（{type(e).__name__}）") from None
+        self.rows = rows
+        if plain and self.cipher:       # 旧版本明文保存的密钥，读到就加密
+            self._save()
 
     def _save(self):
         self.path.parent.mkdir(parents=True, exist_ok=True)
-        write_json(self.path, self.rows)
+        rows = self.rows
+        if self.cipher:
+            rows = [{**r, "api_key": self.SEALED + self.cipher.encrypt(r["api_key"].encode()).decode()}
+                    if r.get("api_key") else r for r in rows]
+        write_json(self.path, rows)
         try:
             os.chmod(self.path, 0o600)
         except OSError:
@@ -373,6 +389,7 @@ class Channels:
         out["auth"] = out["auth"] or "bearer"
         out["enabled"] = bool(out["enabled"])
         out["typical_s"] = out["typical_s"] or 180
+        out["learned"] = bool(row.get("learned"))      # 有实际耗时记录才展示预计时间
         out["tiers"] = offers(row)
         out["prices"] = prices_for(row.get("model"))
         out.update(currency=row.get("currency","CNY"), price=row.get("price",""), revision=row.get("revision",""))
@@ -414,17 +431,9 @@ class Channels:
                     return dict(row)
         return None
 
-    def usable(self, channel_id):
-        row = self.get(channel_id)
-        return bool(row and row.get("enabled"))
-
     def label(self, channel_id):
         row = self.get(channel_id)
         return row["name"] if row else "接口"
-
-    def typical(self, channel_id):
-        row = self.get(channel_id)
-        return (row or {}).get("typical_s") or 180
 
     def add(self, body):
         url = clean_url(body.get("base_url"))
@@ -478,6 +487,7 @@ class Channels:
                     self._complete(row)
                 if (row["model"], root(row)) != (old["model"], root(old)):
                     row["typical_s"] = 180      # 换了模型，以前的耗时不算数
+                    row.pop("learned", None)
                 if any(row.get(k) != old.get(k) for k in ("base_url", "kind", "model", "auth", "api_key")):
                     row.pop("checked", None)    # 改过了，以前测的不算数
                     for key in ("resolutions", "ratios", "min_s", "max_s", "max_refs"):
@@ -514,8 +524,10 @@ class Channels:
         with self._lock:
             for row in self.rows:
                 if row["id"] == channel_id and seconds > 0:
-                    prev = row.get("typical_s") or seconds
+                    # 第一次实测直接采用，不和默认的 180 秒混在一起
+                    prev = row.get("typical_s") if row.get("learned") else seconds
                     row["typical_s"] = round(prev * 0.7 + seconds * 0.3, 1)
+                    row["learned"] = True
                     self._save()
                     return
 
@@ -662,7 +674,7 @@ def _video(row, data, http):
             if code < 400:
                 break
         else:
-            raise ApiFail("片子做好了，但没有下载下来，请管理员到对方后台取。")
+            raise ApiFail("片子做好了，但没有下载下来。可以点「重新取片」再试，不会另外下单。")
         if "html" in kind.lower() or "json" in kind.lower():
             raise ApiFail("成片的地址打开后不是视频。")
     if not raw or len(raw) < 32:
@@ -700,7 +712,20 @@ def _lines(text):
 
 
 def _upload(row, name, content, http):
-    code, data = http.request("POST", root(row) + "/api/v1/uploads", headers_for(row), timeout=120, form=(name, "image/jpeg", content))
+    """传一张图。传图不计费，对方存储偶尔抽风时多试几次，免得整条任务白白失败。"""
+    for again in range(5):
+        if again:
+            http.sleep(2 * again)
+        try:
+            code, data = http.request("POST", root(row) + "/api/v1/uploads", headers_for(row), timeout=120, form=(name, "image/jpeg", content))
+        except Unreachable:
+            if again == 4:
+                raise
+            continue
+        if code < 500:
+            break
+    else:
+        raise ApiFail(f"服务商暂时收不了图片，这条还没提交，不会扣费。请过一会儿重试。（{_detail(data) or code}）")
     _ok(code, data)
     url = str(data.get("url") or "")
     if not url:
@@ -754,10 +779,10 @@ def quote(model, resolution, seconds):
 
 
 def seconds_ok(row, seconds):
-    """显卡只做 5 秒和 10 秒。接口按模型能做的范围，还没测过就先放到 1 到 30 秒。"""
+    """简易接口只做 5 秒和 10 秒。其他接口按模型能做的范围，还没测过就先放到 1 到 30 秒。"""
     if not isinstance(seconds, int):
         return False
-    if not row or kind_of(row) == "simple":
+    if kind_of(row) == "simple":
         return seconds in (5, 10)
     lo, hi = span(row)
     return lo <= seconds <= hi
@@ -770,7 +795,7 @@ def span(row):
 
 
 def look(row, width, height, resolution=""):
-    """接口实际会出的比例和分辨率。显卡或还没测过的接口返回空。"""
+    """接口实际会出的比例和分辨率。简易接口返回空。"""
     if row and kind_of(row) in video.NATIVE:
         if kind_of(row) == "videos-json":
             return resolution or row["resolutions"][0]
@@ -784,7 +809,7 @@ def look(row, width, height, resolution=""):
 
 
 def offers(row):
-    """这个接口有几档画质是真有区别的。「均衡」只对自己的显卡有用；对方没有更小的画面时，「快速」和「标准」一样大、一样贵。"""
+    """这个接口有几档画质是真有区别的。对方没有更小的画面时，「快速」和「标准」一样大、一样贵。"""
     if kind_of(row) in video.NATIVE:
         return ["standard"]
     if kind_of(row) == "simple":
@@ -803,7 +828,7 @@ def _gateway_order(row, spec, http):
     plan = gateway_plan(model, spec)
     with Image.open(spec["image"]) as img:      # 成片比例跟着首帧，先裁成和预览一样的
         buf = BytesIO()
-        h3core.fit_image(img, (spec["width"], spec["height"])).save(buf, "JPEG", quality=95, subsampling=0)
+        media.fit_image(img, (spec["width"], spec["height"])).save(buf, "JPEG", quality=95, subsampling=0)
     images = [_upload(row, "first.jpg", buf.getvalue(), http)]
     images += [_upload(row, f"ref{i}.jpg", Path(p).read_bytes(), http) for i, p in enumerate(spec["refs"], 1)]
     prompt, refs = spec["prompt"], len(spec["refs"])
@@ -826,6 +851,8 @@ def _order(row, spec, http):
         url = root(row) + path
     if spec["stop"]():
         raise ApiFail("这条已经取消。")
+    if spec.get("on_send"):
+        spec["on_send"]()       # 从这里开始对方可能受理并扣费
     headers = {**headers_for(row), "Idempotency-Key": f"h3-{spec['id']}"} if spec.get("id") else headers_for(row)
     try:
         code, data = http.request("POST", url, headers, body, timeout=180)
@@ -904,7 +931,7 @@ def _run(row, spec, out, on_step, on_phase, http):
         if shaky:
             lost_at = lost_at or time.monotonic()
             if time.monotonic() - lost_at > PATIENCE:
-                raise ApiFail("一直问不到这条的结果，对方可能还在做。请管理员到对方后台看一眼。")
+                raise ApiFail("一直问不到这条的结果，对方可能还在做。过一会儿点「重新取片」，不会另外下单。")
             continue
         lost_at = None
         _ok(code, data)
@@ -921,4 +948,4 @@ def _run(row, spec, out, on_step, on_phase, http):
         if done > seen:         # 对方内部换线路重做时进度会往回掉，页面上不跟着掉
             seen = done
             on_step(done, 100, time.monotonic() - start)
-    raise ApiFail("接口太久没有返回视频，已经停止等待。对方可能还在做，请管理员到对方后台看一眼。")
+    raise ApiFail("接口太久没有返回视频，已经停止等待。过一会儿点「重新取片」，不会另外下单。")

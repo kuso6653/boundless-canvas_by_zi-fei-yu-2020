@@ -7,7 +7,8 @@
     </div>
     <label id="style-label" hidden>目标风格<input id="assist-style" maxlength="120" placeholder="例如 水彩插画、傍晚的柔光"></label>
     <label id="visual-label" hidden><img id="assist-ref" alt="将发送的图片"><span>仅发送这张图和下方文字。</span></label>
-    <label>原稿与要求<textarea id="assist-input" rows="4" maxlength="5000" placeholder="可以在这里试写，采用前不会更改原稿。"></textarea></label>
+    <label id="ratio-label" hidden>画面比例<select id="assist-ratio"><option value="16:9">16:9 横屏视频</option><option value="9:16">9:16 竖屏视频</option><option value="1:1">1:1 方形视频</option><option value="">自动，由模型决定</option></select></label>
+    <label><span id="assist-input-title">原稿与要求</span><textarea id="assist-input" rows="4" maxlength="5000" placeholder="可以在这里试写，采用前不会更改原稿。"></textarea></label>
     <div class="ct-line"><span id="assist-note" class="ct-note"></span><button class="calm" type="button" id="assist-run">生成提示词</button></div>
     <p id="assist-status" role="status" hidden></p>
     <div id="assist-result" hidden>
@@ -72,6 +73,7 @@
             <button type="submit" class="main" id="lib-save">保存</button>
             <button type="button" class="calm" id="lib-use">带入创作</button>
             <button type="button" class="calm" id="lib-text">仅用文字</button>
+            <button type="button" class="quiet danger" id="lib-delete">删除</button>
           </div>
           <div class="ct-line" id="lib-send">
             <select id="lib-target" aria-label="目标画布"></select>

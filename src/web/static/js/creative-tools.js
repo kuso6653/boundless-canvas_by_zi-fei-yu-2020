@@ -19,7 +19,7 @@ const Creative = (() => {
       && (!vision || (m.tools || "").split(",").includes("vision")));
     offered = rows;
     const id = rows.some((m) => m.id === model.value) ? model.value : context.preferred || state.models?.defaults[image ? "image" : "text"];
-    model.replaceChildren(...rows.map((m) => option(m.id, m.name + " · " + m.model + " · " + modelFee(m))));
+    model.replaceChildren(...rows.map((m) => option(m.id, modelLine(m))));
     if (!rows.some((m) => m.id === id)) model.prepend(option("", rows.length ? "请选择付费模型" : "暂无可用模型"));
     model.value = id || "";
     model.disabled = !rows.length;
@@ -27,9 +27,15 @@ const Creative = (() => {
     $("visual-label").hidden = !vision;
     $("assist-run").disabled = !model.value;
     $("assist-run").textContent = image ? "生成一张图片" : "生成建议稿";
-    $("assist-note").textContent = vision ? "图片将压缩至最长边 1536 像素，按所选接口计费。" : "仅发送文字，按所选接口计费。";
+    noteCost();
+    $("ratio-label").hidden = !image;
+    $("assist-input-title").textContent = image ? "画面描述" : "原稿与要求";
     $("assist-result").hidden = true;
     notice(!rows.length && vision ? "请在「我的配置」给支持看图的文字模型开启图片理解。" : "");
+  }
+  function noteCost() {
+    const row = offered.find((m) => m.id === model.value);
+    $("assist-note").textContent = [visual() && !context.image ? "图片会压缩后发送" : "只发送文字", row && payNote(row)].filter(Boolean).join("，") + "。";
   }
   function open(target, options = {}) {
     if (!state || dialog.open) return;
@@ -56,6 +62,7 @@ const Creative = (() => {
   model.onchange = () => {
     $("assist-run").disabled = !model.value;
     $("assist-result").hidden = true;
+    noteCost();
     notice();
   };
   $("assist-run").onclick = async () => {
@@ -72,10 +79,11 @@ const Creative = (() => {
     model.disabled = task.disabled = $("assist-run").disabled = $("assist-close").disabled = true;
     $("assist-input").readOnly = $("assist-style").readOnly = true;
     $("assist-result").hidden = true;
-    notice("正在生成，请稍候…");
+    notice(" ");
+    const stop = ticking($("assist-status"), image ? "正在生成图片，通常要半分钟到两分钟。" : "正在生成。");
     try {
       if (image) {
-        const reply = await send("/api/create/content", { category: "image", id: row.id, revision: row.revision, prompt: text });
+        const reply = await send("/api/create/content", { category: "image", id: row.id, revision: row.revision, prompt: text, ratio: $("assist-ratio").value });
         output = reply.asset;
         $("image-result").src = Pictures.url(output);
         $("assist-download").href = Pictures.url(output);
@@ -98,11 +106,14 @@ const Creative = (() => {
       $("image-result").hidden = $("assist-download").hidden = !image;
       $("assist-apply").textContent = image ? "用作视频首帧" : "采用提示词";
       $("assist-run").textContent = "重新生成";
+      $("assist-discard").textContent = image ? "先不用" : "放弃";
       $("assist-result").hidden = false;
+      stop();
       notice(image ? "已保存到图片作品。" : "可编辑建议稿，采用后才会替换原文。");
       $("assist-apply").scrollIntoView({ block: "nearest" });
-    } catch (e) { notice(e.message); }
+    } catch (e) { stop(); notice(e.message); }
     finally {
+      stop();
       active = 0;
       model.disabled = task.disabled = $("assist-run").disabled = $("assist-close").disabled = false;
       $("assist-input").readOnly = $("assist-style").readOnly = false;
@@ -157,7 +168,7 @@ const Materials = (() => {
     dialog.querySelector(".ct-body").scrollTop = 0;
   }
   function card(r) {
-    const title = r.name || r.description || r.prompt || (r.kind === "image" ? "原图" : "未命名");
+    const title = r.name || r.description || brief(r.prompt || "") || (r.kind === "image" ? "画布里的图片" : "未命名");
     const cover = mediaUrl(r);
     const art = cover ? el("img", { src: cover, alt: "", loading: "lazy" }) : el("span", { className: "lib-letter", textContent: title.slice(0, 1) });
     const selected = selecting && refs.includes(r.id);
@@ -226,12 +237,14 @@ const Materials = (() => {
     $("lib-turn").hidden = type !== "character";
     $("lib-writing").hidden = !editing.refs || !Creative.available();
     $("lib-use").hidden = $("lib-text").hidden = !onUse || editing.kind === "video";
+    $("lib-delete").hidden = !editing.id || editing.kind === "video";      // 视频在作品列表里删
     $("lib-send").hidden = !editing.id || (editing.refs && !editing.refs.length && !boardContext?.node);
     $("lib-link").hidden = true;
     $("lib-place").disabled = false;
   }
   function edit(row) {
     message();
+    $("lib-delete").disarm?.();
     editing = row;
     changed = false;
     selecting = false;
@@ -391,6 +404,19 @@ const Materials = (() => {
     } catch (e) { fail(e); }
     finally { wait = false; }
   }
+  $("lib-delete").onclick = async () => {
+    if (wait || !editing.id) return;
+    if (!sure($("lib-delete"), "删了找不回来，确定删除？")) return;
+    wait = true;
+    try {
+      await send("/api/library/delete", { kind: editing.kind, id: editing.id, rev: editing.rev });
+      changed = false;
+      listMode();
+      await load(page);
+      message("已删除。");
+    } catch (e) { fail(e); }
+    finally { wait = false; }
+  };
   $("lib-use").onclick = () => apply(false);
   $("lib-text").onclick = () => apply(true);
   return { open };

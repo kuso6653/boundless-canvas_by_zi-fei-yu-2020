@@ -1,4 +1,4 @@
-# Local preview with the mock backend. Creates its own venv in TEMP on first run.
+# Local preview. Creates its own venv in TEMP on first run.
 $ErrorActionPreference = 'Stop'
 $venv = Join-Path $env:TEMP 'colab-h3-venv'
 $py = Join-Path $venv 'Scripts\python.exe'

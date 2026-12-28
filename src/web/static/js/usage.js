@@ -59,7 +59,7 @@
       controls.append(action("编辑", () => open(item)), action(item.enabled ? "停用" : "启用", () => change("toggle")),
         action("删除", () => change("delete")));
       list.append(group("connection", el("span",{className:"type " + item.category},names[item.category]),
-        group("identity",strong(item.name),text(item.model + " · " + item.protocol)),
+        group("identity",strong(item.name),text(item.model + " · " + (protocols[item.category]?.[item.protocol] || item.protocol))),
         group("",strong(!item.enabled ? "已停用" : current ? "共享默认" : "已启用"),text(modelFee(item))),
         controls));
     }
@@ -107,7 +107,8 @@
   f.category.onchange = category;
   f.protocol.onchange = capabilities;
   $("discover").onclick = guarded(async () => {
-    const data = await send(api + "/catalog",body());
+    $("hint").textContent = "正在读取模型目录…";
+    const data = await send(api + "/catalog",body()).catch((e) => { $("hint").textContent = "没有读到目录，可以直接手填模型 ID。"; throw e; });
     $("catalog").replaceChildren(...data.models.map((value) => el("option",{value})));
     $("hint").textContent = "读取到 " + data.models.length + " 个模型，在模型 ID 中选择或手填。";
   });
@@ -151,6 +152,7 @@
     page = data.page;
     fields.day.value = data.day;
     const money = (row,k) => row[k] == null ? (k === "actual" ? "待核对" : "未知") : row.currency + " " + row[k]/data.scale;
+    const covered = (row) => row.payer === "shared" && !state.me.admin;      // 用共享接口的人不用管账单
     if (!site) {
       const l = data.limits;
       $("limits").hidden = false;
@@ -161,9 +163,9 @@
     }
     $("totals").replaceChildren(...data.totals.map((r) => group("total",
       strong(payers[r.payer] + " · " + unitsText(r)),
-      text(r.payer === "gpu" ? "站内额度" : "预估 " + money(r,"estimate") + (r.unknown ? " · " + r.unknown + " 项未知" : "")),
-      text(r.payer === "gpu" ? "无外部费用" : (r.actual == null ? "尚未核实" : "已核实 " + money(r,"actual")) +
-        (r.unverified ? " · " + r.unverified + " 项待核对" : "")))));
+      ...(r.payer === "gpu" ? [text("站内额度"), text("无外部费用")] : covered(r) ? [text("费用由站点承担")] : [
+        text(r.estimate == null ? "没填单价，无法预估" : "预估 " + money(r,"estimate") + (r.unknown ? "，另有 " + r.unknown + " 项没填单价" : "")),
+        text([r.actual != null && "已核实 " + money(r,"actual"), r.unverified && r.unverified + " 项待核对账单"].filter(Boolean).join(" · "))]))));
     $("totals").hidden = !data.totals.length;
     const list = $("entries");
     list.replaceChildren();
@@ -175,8 +177,9 @@
         group("",strong(r.model),text(payers[r.payer] + (r.counted ? "" : " · 不计额度"))),
         group("",strong(unitsText(r)),text(duration ? "耗时 " + duration : "")),
         group("",el("span",{className:"status " + r.status},statuses[r.status]),text(r.reason)),
-        group("",strong(r.payer === "gpu" ? "站内额度" : "预估 " + money(r,"estimate")),
-          text(r.payer === "gpu" ? "无外部费用" : settled ? "已核实 " + money(r,"actual") : ended ? "实扣待核实" : "—")),
+        covered(r) ? group("",text("费用由站点承担")) :
+          group("",strong(r.payer === "gpu" ? "站内额度" : r.estimate == null ? "没填单价" : "预估 " + money(r,"estimate")),
+            text(r.payer === "gpu" ? "无外部费用" : settled ? "已核实 " + money(r,"actual") : ended ? "实扣待核实" : ["running","reserved"].includes(r.status) ? "—" : "没有费用")),
         can && !settled && ended ? action("核实费用", () => reconcile(r)) : text(""));
       record.title = "任务 " + r.id;
       list.append(record);
@@ -189,8 +192,10 @@
   }
   markAdmin();
   $("me").textContent = state.me.name;
+  if (!site) document.querySelector('.tabs [href="/my-config"]').setAttribute("aria-current", "page");
   if (site) {
     $("heading").textContent = "共享模型与全站用量";
+    document.querySelector(".tabs [data-admin]").setAttribute("aria-current", "page");
     $("connections").hidden = fields.owner.hidden = false;
     $("back").textContent = "返回管理";
     $("back").href = "/admin";
@@ -198,7 +203,7 @@
   }
   for (const [key,map] of Object.entries({category:names,status:statuses,payer:payers})) fields[key].append(...options(map));
   fields.payer.querySelector('option[value="gpu"]')?.remove();
-  $("logout").onclick = guarded(async () => { await send("/api/logout"); location.replace("/login"); });
+  $("logout").onclick = guarded(signOut);
   filters.onsubmit = guarded(() => refresh());
   fields.day.onchange = () => filters.requestSubmit();
   $("reload").onclick = guarded(() => refresh(page));

@@ -29,18 +29,12 @@
 
   <dl class="stats" id="stats" aria-label="概况"></dl>
 
-  <section class="card channels" aria-labelledby="channel-title">
-    <header>
-      <div><h2 id="channel-title">视频接口</h2><p>填好地址和密钥，已授权的用户就能选。密钥只存在这台服务器上，别人看不到。</p></div>
-      <button type="button" class="main" id="channel-add">添加接口</button>
-    </header>
-    <div id="channel-list" class="table"></div>
-  </section>
-
   <aside class="side">
     <section class="card" aria-labelledby="mode-title">
       <header><h2>共享模型与用量</h2><a class="calm small" href="/admin/models">进入管理</a></header>
       <p class="fact">配置文字和图片模型，按用户、模型与付款来源核对费用。</p>
+    </section>
+    <section class="card" aria-labelledby="mode-title">
       <header><h2 id="mode-title">接口权限</h2></header>
       <label class="switch wide personal-switch"><span>允许用户自配接口</span><input type="checkbox" role="switch" id="allow-personal" aria-describedby="personal-note" disabled></label>
       <p class="fact" id="personal-note"></p>
@@ -51,6 +45,14 @@
     </section>
   </aside>
 
+  <section class="card channels" aria-labelledby="channel-title">
+    <header>
+      <div><h2 id="channel-title">视频接口</h2><p>填好地址和密钥，已授权的用户就能选。密钥只存在这台服务器上，别人看不到。</p></div>
+      <button type="button" class="main" id="channel-add">添加接口</button>
+    </header>
+    <div id="channel-list" class="table"></div>
+  </section>
+
   <section class="card tasks" aria-labelledby="job-title">
     <header>
       <h2 id="job-title">大家的任务</h2>
@@ -58,6 +60,7 @@
       <label class="who-pick"><span class="sr">谁做的</span><select id="job-owner"></select></label>
     </header>
     <div id="jobs" class="table"></div>
+    <nav class="task-pages" id="task-pages" aria-label="任务翻页" hidden><button type="button" class="quiet" id="task-prev">上一页</button><span id="task-page"></span><button type="button" class="quiet" id="task-next">下一页</button></nav>
   </section>
 </main>
 

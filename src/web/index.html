@@ -36,7 +36,6 @@
       <button type="button" aria-pressed="true">视频</button>
       <button type="button" id="to-pictures" aria-pressed="false">图片</button>
     </div>
-    <div class="setting"><h2>视频时长</h2><div id="lengths"></div></div>
     <div class="photo" id="photo">
       <button type="button" class="slot" id="slot">
         <span class="shot" id="shot"></span>
@@ -62,16 +61,16 @@
 
     <div class="assist-tools" id="assist">
       <button id="polish" type="button" hidden>提示词助手</button>
-      <button id="illustrate" type="button" hidden>文生图</button>
+      <button id="illustrate" type="button" hidden>生成首帧图</button>
       <button id="open-library" type="button">素材库</button>
     </div>
 
     <div class="quality by" id="engine-box" hidden>
       <fieldset class="tiers engines" id="engines"><legend class="sr">用哪边生成</legend></fieldset>
     </div>
+    <div class="setting"><strong>视频时长</strong><div id="lengths"></div></div>
     <div class="setting" id="sizes" hidden></div>
     <section class="modes" id="modes" hidden></section>
-    <p class="fact" id="eased" hidden></p>
 
     <div class="send">
       <p class="tally" id="tally" aria-live="polite" hidden></p>
@@ -86,8 +85,6 @@
     <section class="live" id="live" aria-labelledby="live-title" hidden>
       <header class="head"><h2 id="live-title">正在做</h2><p id="live-count"></p></header>
       <div id="run"></div>
-      <div class="queue" id="queue"></div>
-      <p class="turns" id="turns" hidden></p>
     </section>
 
     <section id="idle-preview" aria-labelledby="idle-title" hidden>
@@ -109,7 +106,9 @@
       <header class="head" id="works-head">
         <h2 id="works-title">作品</h2>
         <p id="count"></p>
+        <input type="search" id="works-search" maxlength="100" placeholder="搜作品里写过的字" aria-label="搜索作品">
       </header>
+      <p class="fact" id="works-none" hidden>没有找到带这些字的作品。</p>
       <div class="wall" id="wall"></div>
       <nav class="pager" id="pager" aria-label="作品翻页" hidden>
         <button type="button" id="page-prev"><svg class="icon" aria-hidden="true"><use href="/static/icons.svg#left"/></svg>上一页</button>
@@ -140,7 +139,7 @@
       <div class="parts" id="parts"></div>
     </section>
 
-    <footer>视频由 AI 生成。使用所选视频接口，时长和分辨率取决于模型。</footer>
+    <footer>视频和图片由 AI 生成。</footer>
   </div>
 </main>
 
@@ -150,10 +149,11 @@
       <button type="button" id="to-video" aria-pressed="false">视频</button>
       <button type="button" aria-pressed="true">图片</button>
     </div>
-    <div class="picture-heading"><h2 id="picture-mode">文生图</h2><a href="/my-config">配置模型</a></div>
+    <div class="picture-heading"><h2 id="picture-mode">文生图</h2><a href="/my-config" id="picture-config">配置模型</a></div>
     <label for="picture-model">图片模型</label>
     <select id="picture-model" required></select>
     <p class="fact" id="picture-cap"></p>
+    <div class="setting"><strong>画面比例</strong><select id="picture-ratio" aria-label="画面比例"><option value="">自动</option><option value="16:9">16:9 横屏</option><option value="9:16">9:16 竖屏</option><option value="1:1">1:1 方形</option><option value="4:3">4:3</option><option value="3:4">3:4</option></select></div>
     <label for="picture-prompt">画面描述</label>
     <textarea id="picture-prompt" required rows="5" maxlength="5000" placeholder="写下主体、环境和光线，或描述你想在原图上做的修改。"></textarea>
     <div class="assist-tools">
@@ -168,7 +168,7 @@
     <div class="picture-submit">
       <p role="status" id="picture-status"></p>
       <button class="main" id="picture-run" type="submit" disabled>生成一张图片</button>
-      <p class="fact">提示词和所选图片会发送到当前个人接口，费用由服务商收取。</p>
+      <p class="fact" id="picture-bill"></p>
     </div>
   </form>
   <section class="shelf" aria-label="图片作品">
@@ -182,7 +182,7 @@
     <div class="picture-import">
       <button type="button" id="import-picture" class="calm">导入图片</button>
       <input type="file" id="import-file" accept="image/jpeg,image/png,image/webp" hidden>
-      <span class="fact">导入后打开图片，即可在本地放大或手动去背景。</span>
+      <span class="fact">导入后打开图片，即可放大尺寸或手动去背景，不调用付费接口。</span>
     </div>
     <div id="picture-grid"></div>
     <p id="picture-empty" hidden></p>
@@ -213,6 +213,7 @@
       <button type="button" id="picture-edit" class="calm">以此图修改</button>
       <button type="button" id="picture-reference" class="calm">追加参考图</button>
       <a id="picture-save" class="calm" download>下载原图</a>
+      <button type="button" id="picture-remove" class="quiet danger">删除图片</button>
     </div>
     <div class="place-picture">
       <label for="picture-board">加入画布</label>
@@ -252,7 +253,7 @@
       <div id="ed-modes" role="group" aria-label="编辑方式">
         <button type="button" data-op="inpaint">局部重绘</button>
         <button type="button" data-op="outpaint">扩图</button>
-        <button type="button" data-op="upscale">高清放大</button>
+        <button type="button" data-op="upscale">放大尺寸</button>
         <button type="button" data-op="cutout">移除背景</button>
       </div>
       <div id="ed-background" hidden>

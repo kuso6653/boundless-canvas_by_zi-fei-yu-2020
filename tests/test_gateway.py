@@ -21,6 +21,9 @@ from starlette.testclient import TestClient
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "src"))
 import channels
 import gateway as g
+import httpkit
+import media
+import studio as studio_module
 
 WRITE = {"X-CSRF-Token": "login"}
 
@@ -34,28 +37,35 @@ def picture(w=800, h=450, kind="JPEG", **kw):
 PIC = picture()
 
 
+STOCK = "https://stock.example"
+
+
 class Told(RuntimeError):
-    user_message = "现在显卡没有空位，请晚点再试。"
+    user_message = "服务商现在很忙，请晚点再试。"
 
 
 class FakeBackend:
-    """默认立刻完成；hold=True 时停在第 step 步，等 release。"""
-    name, scale = "fake", 1
+    """假的出片接口。默认立刻完成；hold=True 时停在第 step 步，等 release。send=True 表示订单已经发给服务商。"""
 
     def __init__(self, hold=False, step=0, error=None, body=b"0123456789" * 1000, phases=(), **more):
         self.hold, self.step, self.error, self.body, self.phases = hold, step, error, body, phases
+        self.send = False
         self.__dict__.update(more)
-        self.warm, self.up, self.seen, self.gate = False, True, [], threading.Semaphore(0)
+        self.seen, self.gate = [], threading.Semaphore(0)
 
-    def alive(self):
-        return self.up
+    def run(self, row, spec, out, on_step, on_phase, http):
+        if row["base_url"] != STOCK:        # 测试自己配的接口走真实协议代码
+            return channels.run(row, spec, out, on_step, on_phase, http)
+        self.generate(spec, out, on_step, on_phase)
 
     def generate(self, spec, out, on_step, on_phase):
         self.seen.append(spec)
+        if self.send:
+            spec["on_send"]()
         for phase in self.phases:
             on_phase(phase)
         for i in range(1, self.step + 1):
-            on_step(i, spec["steps"], i)
+            on_step(i, 100, i)
         if self.hold:
             assert self.gate.acquire(timeout=20)
         if self.error:
@@ -67,7 +77,9 @@ class FakeBackend:
 
 
 class World:
-    def __init__(self, tmp, backend=None, users=None, on_idle=None, start=True, **settings):
+    """stock=True 时出片走 FakeBackend，并带一个默认的共享接口；False 时走真实协议代码，接口由测试自己配。"""
+
+    def __init__(self, tmp, backend=None, users=None, start=True, stock=True, **settings):
         self.path = tmp / "config.json"
         self.users = users or [{"name": "管理员", "admin": True, "daily": None}, {"name": "小明"}, {"name": "小红"}]
         for u in self.users:
@@ -76,12 +88,14 @@ class World:
         self.write()
         self.settings = g.Settings(config=self.path, data=tmp / "data", **settings)
         self.backend = backend or FakeBackend()
-        self.app = g.create_app(self.settings, self.backend, on_idle)
+        self.app = g.create_app(self.settings, self.backend.run if stock else None)
         self.studio = self.app.state.studio
+        if stock and not self.studio.channels.rows:
+            self.studio.channels.add({"name": "测试接口", "base_url": STOCK, "kind": "simple",
+                                      "api_key": "sk-stock-0000"})
         self.clients = []
         if start:
             self.studio.start()
-            until(lambda: self.studio.online or not self.backend.alive())
 
     def write(self, **extra):
         self.extra.update(extra)
@@ -186,7 +200,7 @@ def test_page_assets_follow_content_changes(world, tmp_path, monkeypatch):
             assert "?v=" in url and client.get(url).status_code == 200, url
 
     # 同一个浏览器已缓存旧脚本。修改内容但保留文件名和长度，刷新必须用新地址。
-    monkeypatch.setattr(g, "WEB", tmp_path)
+    monkeypatch.setattr(httpkit, "WEB", tmp_path)
     script = tmp_path / "static" / "app.js"
     script.parent.mkdir()
     (tmp_path / "index.html").write_text('<script src="/static/app.js"></script>')
@@ -202,10 +216,10 @@ def test_gallery_pages_and_initial_data(world):
     c, other = w.client("小明"), w.client("小红")
     prompt = '</script><img src="/static/js/app.js">测试'
     for i in range(63):
-        j = g.Job(f"{i:024x}", "小明", prompt, "standard", 768, 768, 1, i, status="done")
+        j = studio_module.Job(f"{i:024x}", "小明", prompt, "standard", 768, 768, 1, i, status="done")
         w.studio.jobs[j.id] = j
     latest = j.id
-    j = g.Job("f" * 24, "小明", "pending", "standard", 768, 768, 1, 100, status="queued")
+    j = studio_module.Job("f" * 24, "小明", "pending", "standard", 768, 768, 1, 100, status="running")
     w.studio.jobs[j.id] = j
     page = c.get("/?page=11")
     assert prompt not in page.text and page.headers["cache-control"] == "no-store"
@@ -245,11 +259,11 @@ def test_forged_and_expired_cookie(world, monkeypatch):
     c = w.client("小明")
     name, token = next(iter(c.cookies.items()))
     user, exp, mac = token.split(".")
-    admin = g.base64.urlsafe_b64encode("管理员".encode()).decode()
+    admin = base64.urlsafe_b64encode("管理员".encode()).decode()
     for bad in (f"{admin}.{exp}.{mac}", f"{user}.{int(exp) + 9}.{mac}", f"{user}.{exp}.{'0' * 64}", "a.b", "é.1.2", ""):
         assert w.client().get("/api/state", headers={"Cookie": f"{name}={bad}".encode()}).status_code == 401, bad
     real = time.time
-    monkeypatch.setattr(g.time, "time", lambda: real() + 31 * 86400)
+    monkeypatch.setattr(time, "time", lambda: real() + 31 * 86400)
     assert c.get("/api/state").status_code == 401
 
 
@@ -268,19 +282,23 @@ def test_disable_and_change_password_take_effect_at_once(world):
     w.client("小红")
 
 
-def wrong_passwords(w, n, **headers):
+def wrong_passwords(w, n, name="小明", **headers):
     c = w.client()
-    return [c.post("/api/login", json={"name": "小明", "password": "wrong-password"}, headers={**WRITE, **{k.replace("_", "-"): v for k, v in headers.items()}}).status_code
+    headers = {**WRITE, **{k.replace("_", "-"): v for k, v in headers.items()}}
+    return [c.post("/api/login", json={"name": name, "password": "wrong-password"}, headers=headers).status_code
             for _ in range(n)]
 
 
 def test_login_limit_ignores_headers_by_default(world):
     w = world()
     # 没指定可信请求头：谁都能伪造的头一律不看，全算在连接地址上
-    got = [wrong_passwords(w, 1, CF_Connecting_IP=f"8.8.8.{i}", X_Forwarded_For=f"1.1.1.{i}", X_Real_IP=f"2.2.2.{i}")[0] for i in range(21)]
-    assert got == [401] * 20 + [429]
+    got = [wrong_passwords(w, 1, CF_Connecting_IP=f"8.8.8.{i}", X_Forwarded_For=f"1.1.1.{i}", X_Real_IP=f"2.2.2.{i}")[0] for i in range(7)]
+    assert got == [401] * 6 + [429]
     r = w.client().post("/api/login", json={"name": "小明", "password": w.password("小明")}, headers=WRITE)
     assert r.status_code == 429 and int(r.headers["retry-after"]) > 0     # 锁住时对的密码也不行
+    w.client("管理员")                  # 代理后面大家地址相同，别的账号不能被连累
+    got = [wrong_passwords(w, 1, name=f"路人{i}")[0] for i in range(95)]
+    assert got == [401] * 94 + [429]    # 同一地址换着账号猜，也有总数
 
 
 def test_login_limit_with_trusted_header(world):
@@ -292,8 +310,8 @@ def test_login_limit_with_trusted_header(world):
     assert wrong_passwords(w, 1, X_Real_IP="9.9.9.9, 1.1.1.1") == [429]
     got = [wrong_passwords(w, 1, X_Real_IP=f"2001:db8:0:1::{i}")[0] for i in range(7)]
     assert got == [401] * 6 + [429]
-    got = [wrong_passwords(w, 1, X_Real_IP=f"8.8.8.{i}")[0] for i in range(32)]     # 不停换来源：被总上限拦下
-    assert got == [401] * 28 + [429] * 4
+    got = [wrong_passwords(w, 1, name=f"路人{i}", X_Real_IP="3.3.3.3")[0] for i in range(31)]
+    assert got == [401] * 30 + [429]
     env = {"H3_CONFIG": "a", "H3_DATA": "b"}
     assert g.Settings.from_env(env).client_ip_header == ""
     assert g.Settings.from_env({**env, "H3_CLIENT_IP_HEADER": "X-Real-IP"}).client_ip_header == "x-real-ip"
@@ -355,13 +373,13 @@ def test_bad_images(world, monkeypatch):
     c = w.client("小明")
     cases = [(b"", 400, "先选"), (b"not an image" * 50, 400, "读不出"), (PIC[:len(PIC) // 2], 400, "读不出"),
              (b"<svg xmlns='http://www.w3.org/2000/svg'/>", 400, "读不出"), (picture(kind="GIF"), 400, "读不出"),
-             (picture(100, 600), 400, "太小"), (b"\0" * (g.IMAGE_MAX_BYTES + 1), 413, "太大"),
-             (b"\0" * (g.IMAGE_MAX_BYTES + 200_000), 413, "太大")]
+             (picture(100, 600), 400, "太小"), (b"\0" * (media.IMAGE_MAX_BYTES + 1), 413, "太大"),
+             (b"\0" * (media.IMAGE_MAX_BYTES + 200_000), 413, "太大")]
     for data, status, text in cases:
         r = post(c, image=data)
         assert (r.status_code, text in r.json()["error"]) == (status, True), (text, r.text)
     assert "先选" in post(c, image=None).json()["error"]
-    monkeypatch.setattr(g, "IMAGE_MAX_PIXELS", 1000)
+    monkeypatch.setattr(media, "IMAGE_MAX_PIXELS", 1000)
     assert "尺寸太大" in post(c).json()["error"]
     monkeypatch.setattr(Image, "MAX_IMAGE_PIXELS", 1000)
     assert "尺寸太大" in post(c).json()["error"]
@@ -391,7 +409,7 @@ def test_bad_fields(world):
         assert r.status_code == 400 and text in r.json()["error"], (data, r.text)
     submit(c, "看\x00这\x1b里\r\n第二行")
     seen = until(lambda: w.backend.seen)[0]
-    assert seen["prompt"] == "看 这 里\n第二行" and seen["turbo"] is False
+    assert seen["prompt"] == "看 这 里\n第二行"
 
 
 def test_canvas_exif_and_transparency(world):
@@ -413,35 +431,29 @@ def test_canvas_exif_and_transparency(world):
     frame = Image.open(io.BytesIO(c.get(f"/api/jobs/{square}/frame").content))
     assert frame.getpixel((10, 10)) == (255, 255, 255)
     big = submit(c, image=picture(5000, 2800))
-    assert max(Image.open(io.BytesIO(c.get(f"/api/jobs/{big}/image").content)).size) == g.SOURCE_MAX_SIDE
+    assert max(Image.open(io.BytesIO(c.get(f"/api/jobs/{big}/image").content)).size) == media.SOURCE_MAX_SIDE
 
 
-def test_three_tiers_and_turning_them_off(world):
+def test_tiers_and_turning_them_off(world):
     w = world()
     c = w.client("小明")
     tiers = c.get("/api/state").json()["tiers"]
-    assert [(t["id"], t["label"], t["preview"]) for t in tiers] == [("standard", "标准", False), ("saver", "均衡", False), ("fast", "快速", True)]
-    assert not any("步" in t["note"] for t in tiers)
-    for keep, off in ((["fast", "standard"], "saver"), (["standard", "saver"], "fast"), (["standard"], "saver")):
-        w.write(tiers=keep)
-        w.reload()
-        assert [t["id"] for t in c.get("/api/state").json()["tiers"]] == [t for t in g.TIERS if t in keep]
+    assert [(t["id"], t["label"], t["preview"]) for t in tiers] == [("standard", "标准", False), ("fast", "快速", True)]
+    w.write(tiers=["standard", "saver"])        # 旧配置里的显卡档位直接忽略
+    w.reload()
+    assert [t["id"] for t in c.get("/api/state").json()["tiers"]] == ["standard"]
+    for off in ("fast", "saver"):
         assert post(c, tier=off).status_code == 400
 
 
-def test_tier_decides_size_and_steps(world):
-    w = world(backend=FakeBackend(hold=True, step=3))
+def test_tier_decides_size(world):
+    w = world()
     c = w.client("小明")
-    for i, (tier, size, steps) in enumerate((("standard", (1344, 768), 20), ("saver", (1344, 768), 8), ("fast", (864, 480), 20))):
+    for i, (tier, size) in enumerate((("standard", (1344, 768)), ("fast", (864, 480)))):
         a = submit(c, tier=tier)
-        j = until(lambda: (j := job(c, a)) and j["status"] == "running" and j["step"] == 3 and j)
+        j = finished(c, a)
         spec = w.backend.seen[i]
-        assert (spec["width"], spec["height"]) == size and (spec["steps"], spec["turbo"]) == (steps, steps == 8)
-        assert (j["steps"], j["tier"], j["tier_label"]) == (steps, tier, g.TIERS[tier]["label"])
-        w.backend.release()
-        finished(c, a)
-        again = json.loads((w.studio.dirs["jobs"] / f"{a}.json").read_text(encoding="utf-8"))
-        assert again["turbo"] == (steps == 8)
+        assert (spec["width"], spec["height"]) == size and (j["tier"], j["tier_label"]) == (tier, studio_module.TIERS[tier]["label"])
 
 
 def test_old_records_still_open(world, tmp_path):
@@ -449,10 +461,14 @@ def test_old_records_still_open(world, tmp_path):
     folder.mkdir(parents=True)
     old = {"id": "a" * 24, "owner": "小明", "prompt": "以前的", "tier": "fast", "width": 864, "height": 480, "seed": 1,
            "created": time.time(), "status": "done", "turbo": False, "took_s": 80, "extra": "以后去掉的字段"}
-    for tier in ("fast", "gone"):
+    for tier in ("fast", "saver", "gone"):
         (folder / f"{tier}.json").write_text(json.dumps({**old, "id": tier * 6, "tier": tier}), encoding="utf-8")
-    c = world().client("小明")
-    assert job(c, "fast" * 6)["tier_label"] == "快速" and job(c, "gone" * 6)["tier_label"] == ""
+    waiting = {**old, "id": "d" * 24, "status": "queued"}       # 旧版本还在排队的显卡任务
+    (folder / "queued.json").write_text(json.dumps(waiting), encoding="utf-8")
+    w = world()
+    c = w.client("小明")
+    assert [job(c, t * 6)["tier_label"] for t in ("fast", "saver", "gone")] == ["快速", "均衡", ""]
+    assert w.studio.jobs["d" * 24].status == "cancelled" and not w.backend.seen
 
 
 def test_again_uses_same_settings(world):
@@ -467,49 +483,54 @@ def test_again_uses_same_settings(world):
     assert post(c, image=None, from_job=first).status_code == 410
 
 
-# ---------- 排队 ----------
+# ---------- 取消和删除 ----------
 
-def test_queue_order_and_cancel(world):
-    w = world(backend=FakeBackend(hold=True))
-    ming, hong = w.client("小明"), w.client("小红")
-    a = submit(ming, "1")
-    until(lambda: job(ming, a)["status"] == "running")
-    b, c, d = submit(hong, "2"), submit(ming, "3"), submit(hong, "4")
-    assert [job(x, i)["ahead"] for x, i in ((hong, b), (ming, c), (hong, d))] == [1, 2, 3]
-    assert ming.post(f"/api/jobs/{c}/cancel").status_code == 200
-    assert ming.post(f"/api/jobs/{c}/cancel").status_code == 409
-    assert job(ming, c) is None and job(hong, d)["ahead"] == 2
-    w.backend.release(3)
-    finished(hong, d)
-    assert [s["prompt"] for s in w.backend.seen] == ["1", "2", "4"]
-    assert hong.post(f"/api/jobs/{d}/cancel").status_code == 409
-
-
-def test_cancel_while_running(world):
-    """取消正在做的：先显示正在取消，停好后不占额度、不留文件，下一条接着做。"""
+def test_cancel_before_the_order_is_sent(world):
+    """订单还没发出时取消：先显示正在取消，停好后不占额度、不留成片。"""
     w = world(backend=FakeBackend(hold=True, step=3))
     ming, hong = w.client("小明"), w.client("小红")
     a = submit(ming, "1")
     until(lambda: (job(ming, a) or {}).get("step") == 3)
-    b = submit(hong, "2")
-    assert job(ming, a)["stopping"] is False and not w.backend.seen[0]["stop"]()
+    assert job(ming, a)["stopping"] is False and job(ming, a)["sent"] is False and not w.backend.seen[0]["stop"]()
     assert hong.post(f"/api/jobs/{a}/cancel").status_code == 404        # 别人的动不了
     for _ in range(2):
         assert ming.post(f"/api/jobs/{a}/cancel").status_code == 200
     assert job(ming, a)["stopping"] is True and w.backend.seen[0]["stop"]()
     w.backend.release()             # 后端没来得及停、照样做完了，也不要
     until(lambda: job(ming, a) is None)
-    until(lambda: job(hong, b)["status"] == "running")
     done = w.studio.jobs[a]
     assert done.status == "cancelled" and done.error is None and done.took_s is None
     assert not w.studio.video_path(done).exists() and not w.studio.video_path(done).with_suffix(".part").exists()
     assert ming.get("/api/state").json()["today"]["used"] == 0
     assert ming.post(f"/api/jobs/{a}/cancel").status_code == 409
-    assert w.client("管理员").post(f"/api/jobs/{b}/cancel").status_code == 200     # 管理员能停别人的
-    w.backend.error = RuntimeError("被打断")
+
+
+def test_cannot_cancel_once_the_order_is_sent(world):
+    w = world(backend=FakeBackend(hold=True, send=True))
+    c, boss = w.client("小明"), w.client("管理员")
+    a = submit(c)
+    until(lambda: (job(c, a) or {}).get("sent"))
+    for client in (c, boss):
+        r = client.post(f"/api/jobs/{a}/cancel")
+        assert r.status_code == 409 and "不能中断" in r.json()["error"]
+    assert c.get("/api/state").json()["today"]["used"] == 1     # 已经发出去的照样占额度
     w.backend.release()
-    until(lambda: w.studio.jobs[b].status == "cancelled")
-    assert w.studio.eta.runs == {}  # 停掉的不拿来估时间
+    finished(c, a)
+
+
+def test_cancelled_pictures_are_cleared_later(world):
+    w = world(backend=FakeBackend(hold=True, step=1))
+    c = w.client("小明")
+    a = submit(c)
+    until(lambda: (job(c, a) or {}).get("step") == 1)
+    c.post(f"/api/jobs/{a}/cancel")
+    w.backend.release()
+    until(lambda: w.studio.jobs[a].status == "cancelled" and a not in w.studio.lives)
+    row = w.studio.jobs[a]
+    w.studio.clean_up()
+    assert w.studio.image_path(row).is_file()           # 刚取消的还能重试
+    w.studio.clean_up(now=time.time() + 8 * 86400)
+    assert not w.studio.image_path(row).exists() and w.studio.frame_path(row).is_file()
 
 
 def test_delete(world):
@@ -530,7 +551,7 @@ def test_delete(world):
         assert ming.get(f"/api/jobs/{a}/{path}").status_code == 404
     assert ming.post(f"/api/jobs/{a}/delete").status_code == 404 and post(ming, image=None, from_job=a).status_code == 404
     assert boss.post(f"/api/jobs/{b}/delete").status_code == 200 and job(ming, b) is None
-    again = g.Studio(w.settings, w.studio.config, FakeBackend())        # 重启后也还是删掉的
+    again = g.Studio(w.settings, w.studio.config)        # 重启后也还是删掉的
     assert again.jobs[a].deleted and again.used_today("小明") == (2, 2)
 
 
@@ -546,11 +567,10 @@ def test_long_prompt_arrives_whole(world):
 def test_delete_waits_until_done(world):
     w = world(backend=FakeBackend(hold=True))
     c = w.client("小明")
-    a, b = submit(c, "1"), submit(c, "2")
-    until(lambda: job(c, a)["status"] == "running")
-    assert [c.post(f"/api/jobs/{i}/delete").status_code for i in (a, b)] == [409, 409]
-    w.backend.release(2)
-    finished(c, b)
+    a = submit(c, "1")
+    assert c.post(f"/api/jobs/{a}/delete").status_code == 409
+    w.backend.release()
+    finished(c, a)
 
 
 def test_delete_removes_backup(world, tmp_path):
@@ -562,33 +582,8 @@ def test_delete_removes_backup(world, tmp_path):
     assert c.post(f"/api/jobs/{a}/delete").status_code == 200 and not list((tmp_path / "bak").iterdir())
 
 
-def test_mock_stops_quickly(world):
-    w = world(backend=g.MockBackend(speed=1))
-    c = w.client("小明")
-    a = submit(c, "1")
-    until(lambda: (job(c, a) or {}).get("status") == "running")
-    assert c.post(f"/api/jobs/{a}/cancel").status_code == 200
-    until(lambda: w.studio.jobs[a].status == "cancelled")
-
-
-def test_queue_limits(world):
-    w = world(backend=FakeBackend(hold=True))
-    w.write(limits={"per_user_queue": 2, "total_queue": 3, "daily": 10})
-    w.reload()
-    ming, hong = w.client("小明"), w.client("小红")
-    a = submit(ming)
-    until(lambda: job(ming, a)["status"] == "running")
-    submit(ming), submit(ming)
-    assert "2 条在排队" in post(ming).json()["error"]
-    submit(hong)
-    r = post(hong)
-    assert r.status_code == 429 and "人太多" in r.json()["error"]
-
-
 def test_limits_hold_under_concurrent_submits(world):
     w = world(backend=FakeBackend(hold=True), users=[{"name": "小明", "daily": 4}])
-    w.write(limits={"per_user_queue": 9})
-    w.reload()
     c, codes = w.client("小明"), []
     threads = [threading.Thread(target=lambda: codes.append(post(c).status_code)) for _ in range(12)]
     [t.start() for t in threads], [t.join() for t in threads]
@@ -606,228 +601,13 @@ def test_daily_limit(world, monkeypatch):
     assert "已经用完" in post(c).json()["error"]
     assert post(w.client("零")).status_code == 429
     real = time.time
-    monkeypatch.setattr(g, "datetime", SimpleNamespace(
+    monkeypatch.setattr(studio_module, "datetime", SimpleNamespace(
         now=lambda tz: datetime.fromtimestamp(real() + 86400, tz), fromtimestamp=datetime.fromtimestamp))
     assert c.get("/api/state").json()["today"]["used"] == 0
     submit(c)
 
 
-# ---------- 预计时间 ----------
-
-def test_estimates_before_and_while_queued(world):
-    w = world(backend=FakeBackend(hold=True))
-    c = w.client("小明")
-    s = c.get("/api/state").json()
-    seconds = {t["id"]: [x["seconds"] for x in t["shapes"]] for t in s["tiers"]}
-    assert seconds == {"standard": [277, 277, 134], "saver": [142, 142, 61], "fast": [81, 81, 78]}
-    assert s["queue"] == {"count": 0, "wait_s": 0, "hold": None, "people": 0, "suggest": None, "cold_s": 45, "boot": False}
-    a = submit(c)
-    until(lambda: job(c, a)["status"] == "running")
-    b, d = submit(c, image=picture(500, 500)), submit(c)
-    s = c.get("/api/state").json()
-    rows = {j["id"]: j for j in s["jobs"]}
-    assert rows[a]["phase"] == "loading" and 320 <= rows[a]["remaining_s"] <= 322
-    assert abs(rows[b]["remaining_s"] - (322 + 134)) <= 2 and abs(rows[d]["wait_s"] - (322 + 134)) <= 2
-    assert abs(s["queue"]["wait_s"] - (322 + 134 + 277)) <= 2 and s["queue"]["cold_s"] == 0
-
-
-def test_remaining_follows_real_step_time(world):
-    w = world(backend=FakeBackend(hold=True))
-    w.backend.warm = True
-    c = w.client("小明")
-    a = submit(c)
-    live = until(lambda: w.studio.live)
-    now = time.monotonic()
-    live.step, live.step_at, live.gaps = 10, now, [30.0] * 9     # 每步 30 秒，比基准慢一倍多
-    assert abs(job(c, a)["remaining_s"] - (300 + 13)) <= 1
-    live.step_at = now - 500                                     # 卡住时不会归零
-    assert abs(job(c, a)["remaining_s"] - (270 + 13)) <= 1
-    live.step, live.step_at = 20, now - 500
-    j = job(c, a)
-    assert j["phase"] == "finishing" and j["remaining_s"] >= 1
-
-
-def test_eta_learns_and_persists(tmp_path):
-    path, backend = tmp_path / "eta.json", FakeBackend()
-    eta = g.Eta(path, backend)
-    eta.learn(768, 1344, 20, 626, 13)
-    assert eta.total(1344, 768, 20) == pytest.approx((277 * 2 + 626) / 3)
-    for _ in range(5):
-        eta.learn(1344, 768, 20, 200, 10)
-    assert eta.total(1344, 768, 8) == 142                        # 8 步和 20 步互不影响
-    eta.learn(1344, 768, 8, 100, 12)
-    eta.learn(1344, 768, 20, 260, 10, 45)                        # 冷启动只修正开机时间
-    again = g.Eta(path, backend)
-    assert again.total(1344, 768, 20) == pytest.approx(200) and again.total(1344, 768, 8) == pytest.approx((142 * 2 + 100) / 3)
-    assert again.cold == pytest.approx((45 * 2 + 60) / 3, abs=0.1)
-    backend.cold_s = 300                                         # 后端说这次要开机，按同样的偏差修正
-    assert again.cold == pytest.approx(300 * (2 + 60 / 45) / 3, abs=1) and again.total(768, 768, 20) == 134
-    backend.name = "other"                                       # 模拟数据不会混进真实估算
-    assert g.Eta(path, backend).total(1344, 768, 20) == 277
-
-
-@pytest.mark.parametrize("old", ["{", "[]", '{"backend": "fake", "scale": 1, "runs": {"1344x768": [[9, 1]]}, "colds": [9]}'])
-def test_old_eta_file_is_ignored(tmp_path, old):
-    path = tmp_path / "eta.json"
-    path.write_text(old, encoding="utf-8")
-    eta = g.Eta(path, FakeBackend())
-    assert eta.total(1344, 768, 20) == 277 and eta.cold == 45
-
-
 # ---------- 按需开关的显卡 ----------
-
-def test_boot_phases_and_time_left(world):
-    w = world(backend=FakeBackend(hold=True, cold_s=300))
-    c = w.client("小明")
-    s = c.get("/api/state").json()
-    assert s["online"] and s["queue"]["cold_s"] == 300 and s["queue"]["boot"]      # 显卡关着也能提交
-    a = submit(c)
-    live = until(lambda: w.studio.live)
-    until(lambda: w.backend.seen)
-
-    def at(phase, ago, since=0):
-        live.phase, live.phase_at, live.start, live.booted = phase, time.monotonic() - ago, time.monotonic() - since, True
-        j = job(c, a)
-        assert j["phase"] == phase and j["boot"]
-        return j["remaining_s"]
-
-    assert at("waiting_gpu", 500, 500) == pytest.approx(577, abs=2)     # 等空位的时间猜不了，不倒数
-    live.queued_gpu = 500
-    assert at("booting", 100, 600) == pytest.approx(477, abs=2)
-    assert at("booting", 900, 1400) == pytest.approx(277 + 45, abs=2)   # 开机超时也不会归零
-    assert at("loading", 10, 700) == pytest.approx(277 + 35, abs=2)     # 开机比预计快，剩余时间跟着变短
-    live.step, live.step_at, live.phase = 20, time.monotonic(), "fetching"
-    assert job(c, a)["phase"] == "fetching"
-    w.backend.release()
-    finished(c, a)
-    assert not w.studio.eta.runs and len(w.studio.eta.colds) == 1       # 不混进普通耗时
-    assert c.get("/api/state").json()["queue"] == {"count": 0, "wait_s": 0, "hold": None, "people": 0, "suggest": None, "cold_s": 0, "boot": False}
-
-
-def test_gpu_lost_while_warm_is_not_learned_as_normal(world):
-    w = world(backend=FakeBackend(hold=True, step=1, phases=("booting", "loading"), cold_s=300))
-    w.backend.warm = True
-    c = w.client("小明")
-    a = submit(c)
-    until(lambda: w.backend.seen)
-    w.backend.release()
-    finished(c, a)
-    assert not w.studio.eta.runs and len(w.studio.eta.colds) == 1
-
-
-def test_loading_phase_on_warm_gpu_is_normal(world):
-    # Colab 后端每条都会报 loading，模型已在显存里时不能当成冷启动
-    w = world(backend=FakeBackend(hold=True, phases=("loading",), cold_s=45))
-    w.backend.warm = True
-    c = w.client("小明")
-    a = submit(c)
-    until(lambda: w.backend.seen and w.studio.live.phase)
-    j = job(c, a)
-    assert j["phase"] == "preparing" and j["remaining_s"] <= 277
-    w.backend.release()
-    finished(c, a)
-    assert w.studio.eta.runs and not w.studio.eta.colds
-
-
-def test_gpu_lost_halfway_starts_over(world):
-    class Flaky(FakeBackend):
-        def generate(self, spec, out, on_step, on_phase):
-            on_phase("loading")
-            on_step(12, 20, 1)
-            super().generate(spec, out, on_step, on_phase)
-
-    w = world(backend=Flaky(hold=True, phases=("waiting_gpu", "booting"), cold_s=300))
-    w.backend.warm = True
-    c = w.client("小明")
-    a = submit(c)
-    until(lambda: w.backend.seen and w.studio.live.phase == "booting")
-    j = job(c, a)
-    assert (j["phase"], j["step"]) == ("booting", 0) and j["remaining_s"] == pytest.approx(577, abs=2)
-    w.backend.release()
-    finished(c, a)
-    assert not w.studio.eta.runs and not w.studio.eta.colds
-
-
-class RentedBackend(FakeBackend):
-    """能关显卡的后端。FakeBackend.release 是放行，这里改叫 go。"""
-    go = FakeBackend.release
-
-    def __init__(self, fail=0, slow=0, **kw):
-        super().__init__(**kw)
-        self.fail, self.slow, self.released, self.closed = fail, slow, [], 0
-
-    def release(self):
-        assert threading.current_thread().name == "h3-release"
-        self.released.append(len(self.seen))
-        time.sleep(self.slow)
-        if len(self.released) <= self.fail:
-            if self.fail > 1:
-                return False
-            raise RuntimeError("没关成")
-
-    def close(self):
-        self.closed += 1
-
-
-def test_release_when_idle(world):
-    w = world(backend=RentedBackend(fail=1), idle_minutes=0.2 / 60)
-    time.sleep(0.5)
-    assert not w.backend.released                       # 没开过就不用关
-    c = w.client("小明")
-    finished(c, submit(c))
-    until(lambda: len(w.backend.released) == 2 and not w.backend.warm)      # 第一次没关成，会再试
-    time.sleep(0.5)
-    assert len(w.backend.released) == 2                 # 关好了就不再重复关
-    w.studio.stop()
-    assert w.backend.closed == 1
-
-
-def test_release_refused_is_tried_again(world):
-    w = world(backend=RentedBackend(fail=2), idle_minutes=0.2 / 60)
-    c = w.client("小明")
-    finished(c, submit(c))
-    until(lambda: len(w.backend.released) == 3 and not w.backend.warm)
-
-
-def test_job_waits_for_release_to_finish(world):
-    w = world(backend=RentedBackend(slow=0.6), idle_minutes=0.2 / 60)
-    c = w.client("小明")
-    finished(c, submit(c))
-    until(lambda: w.backend.released)
-    a = submit(c)
-    time.sleep(0.2)
-    assert job(c, a)["status"] == "queued"              # 正在关机，先不开始
-    finished(c, a)
-
-
-def test_release_when_offline_with_queue(world):
-    w = world(backend=RentedBackend(offline_reason="今天的显卡额度用完了，明天再来。"), idle_minutes=0.3 / 60)
-    c = w.client("小明")
-    finished(c, submit(c))
-    w.backend.hold = True
-    a, b = submit(c), submit(c)
-    until(lambda: len(w.backend.seen) == 2)
-    w.backend.up = False
-    w.backend.go()
-    w.backend.error = ConnectionError("x")
-    until(lambda: not c.get("/api/state").json()["online"])
-    s = c.get("/api/state").json()
-    assert s["offline_reason"] == post(c).json()["error"] == "现在还不能生成，请稍后再试。"
-    until(lambda: w.backend.released)
-    assert job(c, b)["status"] == "queued"
-    w.backend.up, w.backend.error, w.backend.hold = True, None, False
-    finished(c, b)
-
-
-def test_backend_choice(tmp_path, monkeypatch):
-    made = []
-    monkeypatch.setitem(sys.modules, "colab_backend", SimpleNamespace(ColabBackend=lambda data: made.append(data) or "colab"))
-    s = g.Settings(config=tmp_path, data=tmp_path, backend="colab")
-    assert g.make_backend(s) == "colab" and made == [tmp_path]
-    s.backend = "x"
-    with pytest.raises(SystemExit):
-        g.make_backend(s)
-
 
 # ---------- 播放、下载、备份、重启 ----------
 
@@ -846,7 +626,7 @@ def test_video_range_and_chinese_name(world):
     assert c.get(url, headers={"Range": "bytes=-5"}).content == b"56789"
     assert c.get(url, headers={"Range": "bytes=99999-"}).status_code == 416
     name = c.get(url + "?download=1").headers["content-disposition"]
-    assert name.startswith("attachment") and g.re.search(r"filename\*=utf-8''.+%E7%8C%AB", name)
+    assert name.startswith("attachment") and re.search(r"filename\*=utf-8''.+%E7%8C%AB", name)
     assert j["filename"].endswith("猫 转头 看 镜头.mp4")
     w.studio.video_path(w.studio.jobs[a]).unlink()
     assert c.get(url).status_code == 410 and job(c, a)["video"] is False
@@ -859,27 +639,26 @@ def test_video_not_ready(world):
 
 
 def test_restart(world, tmp_path):
-    w = world(backend=FakeBackend())
+    w = world()
     c = w.client("小明")
     done = submit(c, "做完的")
     finished(c, done)
     w.backend.hold = True
-    broken, waiting = submit(c, "做到一半"), submit(c, "还在排队")
-    until(lambda: job(c, broken)["status"] == "running")
+    broken = submit(c, "还没发出")
+    w.backend.send = True
+    maybe = submit(c, "发出去了")
+    until(lambda: (job(c, maybe) or {}).get("sent"))
     (w.studio.dirs["jobs"] / "junk.json").write_text("{", encoding="utf-8")
     # 直接用同一份数据再起一个，等同于进程被杀后重启
     n = World.__new__(World)
-    n.app = g.create_app(w.settings, FakeBackend())
+    n.app = g.create_app(w.settings, FakeBackend().run)
     n.studio = n.app.state.studio
-    cookies = dict(c.cookies)
-    c2 = TestClient(n.app, base_url="https://testserver", cookies=cookies)
+    c2 = TestClient(n.app, base_url="https://testserver", cookies=dict(c.cookies))
     assert job(c2, done)["status"] == "done" and c2.get(f"/api/jobs/{done}/video").content == w.backend.body
     j = job(c2, broken)
-    assert j["status"] == "failed" and "重启" in j["error"]
-    assert job(c2, waiting)["status"] == "queued"
-    n.studio.start()
-    finished(c2, waiting)
-    n.studio.stop()
+    assert j["status"] == "failed" and "可以重试" in j["error"]
+    j = job(c2, maybe)
+    assert j["status"] == "failed" and "核对服务商记录" in j["error"] and not j["refetch"]
 
 
 def test_backup(world, tmp_path):
@@ -898,13 +677,12 @@ def test_backup(world, tmp_path):
     assert c.get(f"/api/jobs/{b}/video").status_code == 200 and not (tmp_path / "没挂载").exists()
 
 
-# ---------- 出错、离线、空闲 ----------
+# ---------- 出错 ----------
 
 @pytest.mark.parametrize("error, text", [
-    (RuntimeError("SamplerCustomAdvanced 出错：CUDA out of memory /content/x.py"), "显卡内存不够"),
-    (TimeoutError("超过 900 秒没有完成"), "时间太长"), (ConnectionResetError("reset"), "断开"),
-    (RuntimeError("KeyError at /content/ComfyUI/nodes.py"), "出错了"), (Told("NoGpu 429"), "没有空位")])
-def test_backend_error_is_short_and_queue_goes_on(world, error, text):
+    (ConnectionResetError("reset"), "断开"),
+    (RuntimeError("KeyError at /content/internal/x.py"), "出错了"), (Told("429"), "很忙")])
+def test_backend_error_is_short_and_next_one_works(world, error, text):
     w = world(backend=FakeBackend(error=error))
     c = w.client("小明")
     j = finished(c, submit(c), "failed")
@@ -918,35 +696,6 @@ def test_empty_output_is_failure(world):
     c = w.client("小明")
     finished(c, submit(c), "failed")
     assert not list(w.settings.output.iterdir())
-
-
-def test_offline(world):
-    w = world(backend=FakeBackend(hold=True))
-    c = w.client("小明")
-    submit(c)
-    waiting = submit(c)
-    w.backend.up, w.backend.error, w.backend.hold = False, ConnectionError("x"), False
-    w.backend.release()
-    until(lambda: not c.get("/api/state").json()["online"])
-    assert post(c).status_code == 503 and job(c, waiting)["status"] == "queued"
-    w.backend.up, w.backend.error = True, None
-    finished(c, waiting)
-
-
-def test_idle_shutdown(world, tmp_path):
-    calls, flag = [], tmp_path / "idle"
-    w = world(on_idle=lambda: calls.append(1), idle_minutes=0.3 / 60, idle_flag=flag, backend=FakeBackend(hold=True))
-    c = w.client("小明")
-    w.studio.active_at = time.monotonic()
-    a = submit(c)
-    n = len(calls)
-    time.sleep(0.6)
-    assert len(calls) == n                      # 正在生成时不算空闲
-    w.backend.release()
-    finished(c, a)
-    until(lambda: len(calls) > n)
-    assert flag.exists()
-    assert g.Settings(config=tmp_path, data=tmp_path).idle_minutes == 0
 
 
 def test_config_rejects_weak_or_duplicate(tmp_path):
@@ -975,68 +724,6 @@ def test_no_secrets_in_log(world, caplog):
         assert secret not in text
 
 
-# ---------- 真实后端的衔接，以及模拟后端 ----------
-
-def comfy(tmp_path, files=None, error=None):
-    root = tmp_path / "ComfyUI"
-    for d in ("input", "output/h3web"):
-        (root / d).mkdir(parents=True)
-    backend, calls = g.ComfyBackend("127.0.0.1:9", root), []
-
-    def run(wf, on_step, timeout):
-        image = root / "input" / wf["image"]["inputs"]["image"]
-        calls.append((wf, Image.open(image).size, timeout))
-        if error:
-            raise error
-        (root / "output/h3web/x_00001_.mp4").write_bytes(b"video")
-        return {"files": files or [{"filename": "x_00001_.mp4", "subfolder": "h3web", "type": "output"}]}
-
-    backend.comfy = SimpleNamespace(run=run, post=lambda path, *a, **k: calls.append(path), get=lambda *a, **k: {})
-    return backend, calls, root
-
-
-def test_comfy_backend(world, tmp_path):
-    backend, calls, root = comfy(tmp_path)
-    w = world(backend=backend)
-    c = w.client("小明")
-    a = submit(c)
-    finished(c, a)
-    finished(c, submit(c, tier="saver"))
-    saver = calls.pop()[0]
-    assert saver["sigmas"]["inputs"]["steps"] == 8 and saver["lora"]
-    assert calls[0] == "/interrupt" and len(calls) == 2       # 启动时先停掉上次留下的
-    wf, size, timeout = calls[1]
-    assert size == (1344, 768) and wf["sigmas"]["inputs"]["steps"] == 20 and "lora" not in wf and timeout >= 900
-    assert c.get(f"/api/jobs/{a}/video").content == b"video"
-    assert not list((root / "input").iterdir()) and not list((root / "output/h3web").iterdir())
-
-
-@pytest.mark.parametrize("kw", [{"error": TimeoutError("超过 9 秒没有完成")}, {"files": [{"filename": "a.png"}]},
-                                {"files": [{"filename": "../../secret.mp4"}]}])
-def test_comfy_backend_failures(world, tmp_path, kw):
-    backend, calls, root = comfy(tmp_path, **kw)
-    w = world(backend=backend)
-    c = w.client("小明")
-    finished(c, submit(c), "failed")
-    assert not list((root / "input").iterdir()) and calls.count("/interrupt") == 1 + ("error" in kw)
-
-
-def test_comfy_unreachable_is_offline(tmp_path):
-    assert g.ComfyBackend("127.0.0.1:9", tmp_path).alive() is False
-
-
-def test_mock_video_and_silence(world):
-    av = pytest.importorskip("av")
-    w = world(backend=g.MockBackend(speed=400))
-    c = w.client("小明")
-    loud, quiet, bad = submit(c, "雨声", tier="fast"), submit(c, "模拟无声", tier="fast"), submit(c, "模拟失败", tier="fast")
-    assert finished(c, loud)["silent"] is False and finished(c, quiet)["silent"] is True
-    finished(c, bad, "failed")
-    assert w.studio.eta.colds                                 # 第一条走过了开机
-    with av.open(io.BytesIO(c.get(f"/api/jobs/{loud}/video").content)) as box:
-        assert box.streams.video[0].frames == 124 and 5 <= box.duration / av.time_base <= 5.4 and box.streams.audio
-
-
 class _Resp:
     def __init__(self, status, body):
         self.status, self._body, self.headers = status, body, {"Content-Type": "application/json"}
@@ -1052,10 +739,8 @@ class _Resp:
 
 
 def test_admin_page_and_api_channel(world):
-    """显卡没开时，后台配的接口仍能出片；密钥不出现在给普通用户的状态里。"""
-    backend = FakeBackend()
-    backend.up = False
-    w = world(backend=backend)
+    """后台配的接口能出片；密钥不出现在给普通用户的状态里，落盘也是加密的。"""
+    w = world(stock=False)
     admin, ming = w.client("管理员"), w.client("小明")
     assert admin.get("/admin").status_code == 200
     assert ming.get("/admin").headers["location"] == "/"
@@ -1079,30 +764,19 @@ def test_admin_page_and_api_channel(world):
         return _Resp(200, json.dumps(payload).encode())
 
     w.studio.http = channels.Http(opener, sleep=lambda _s: None)
-    assert post(ming).status_code == 503
     done = finished(ming, submit(ming, channel=cid))
     assert calls == ["POST", "GET"]
     assert (done["channel"], done["channel_name"], done["status"]) == (cid, "外面", "done")
-    assert backend.seen == []
     shown = ming.get("/api/state").json()["channels"][0]
     assert shown["id"] == cid and "api_key" not in shown and "base_url" not in shown
     admin.post(f"/api/admin/channels/{cid}", json={"name": "外面乙"})
-    saved = json.loads((w.settings.data / "channels.json").read_text(encoding="utf-8"))
-    assert saved[0]["api_key"] == key and saved[0]["name"] == "外面乙"
+    stored = (w.settings.data / "channels.json").read_text(encoding="utf-8")
+    saved = json.loads(stored)
+    assert key not in stored and saved[0]["api_key"].startswith("enc:") and saved[0]["name"] == "外面乙"
+    assert w.app.state.studio.channels.get(cid)["api_key"] == key
     assert admin.post(f"/api/admin/channels/{cid}/delete").status_code == 200
     assert post(ming, channel=cid).status_code == 400
 
-
-
-def test_mock_goes_through_every_phase(tmp_path):
-    pytest.importorskip("av")
-    Image.new("RGB", (400, 300)).save(tmp_path / "a.jpg")
-    backend, seen = g.MockBackend(speed=2000), []
-    spec = {"image": tmp_path / "a.jpg", "prompt": "x", "width": 768, "height": 768, "steps": 8, "seconds": 5, "refs": [], "stop": lambda: False}
-    for warm in (False, True):
-        backend.warm = warm
-        backend.generate(spec, tmp_path / "out.mp4", lambda i, n, _: seen.append(n), seen.append)
-    assert seen == ["waiting_gpu", "booting", "loading"] + ([8] * 8 + ["fetching"]) * 2
 
 
 def test_silence_check_is_optional(world, monkeypatch):

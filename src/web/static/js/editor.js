@@ -97,14 +97,13 @@ const ImageEditor = (() => {
     $("ed-prompt").required = !$("ed-description").hidden;
     $("ed-prompt").placeholder = op === "outpaint" ? "例如，向两侧延伸山谷与晨雾" : "描述希望在选区里出现的内容";
     const rows = eligible();
-    const options = rows.map((r) => el("option", { value: r.id, textContent: r.name + " · " + r.model + " · " + modelFee(r) }));
+    const options = rows.map((r) => el("option", { value: r.id, textContent: modelLine(r) }));
     const match = rows.find((r) => r.id === preferred?.id && r.revision === preferred.revision);
     if (!match) options.unshift(el("option", { value: "", textContent: rows.length ? "请选择付费模型" : "暂无可用模型" }));
     model.replaceChildren(...options);
     model.value = match?.id || "";
     model.disabled = !rows.length;
-    $("ed-cost").textContent = local() ? "在本站处理，不调用付费接口。原图保留。" :
-      "原图和编辑要求将发送至所选接口，按服务商报价扣费。";
+    showCost();
     $("ed-run").textContent = modes[op];
     message(!local() && !rows.length ? "需先为支持此功能的图片模型勾选编辑能力。" : "");
     compare(false);
@@ -198,7 +197,12 @@ const ImageEditor = (() => {
   $("ed-fit").onclick = () => { zoom = 1; fit(); };
   $("ed-ratio").onchange = $("ed-padding").oninput = $("ed-factor").onchange = fit;
   $("ed-center").onclick = () => { position = [.5, .5]; fit(); };
-  model.onchange = () => { preferred = eligible().find((m) => m.id === model.value); fit(); };
+  function showCost() {
+    const row = eligible().find((m) => m.id === model.value);
+    $("ed-cost").textContent = local() ? "在本站处理，不调用付费接口。原图保留。" :
+      "原图和编辑要求会发给所选模型。" + (row ? payNote(row) + "。" : "");
+  }
+  model.onchange = () => { preferred = eligible().find((m) => m.id === model.value); showCost(); fit(); };
   $("ed-method").onchange = () => selectMode($("ed-method").value);
   for (const btn of actions) btn.onclick = () => selectMode(btn.dataset.op === "cutout" ? $("ed-method").value : btn.dataset.op);
   new ResizeObserver(fit).observe(viewport);
@@ -268,7 +272,8 @@ const ImageEditor = (() => {
     $("ed-form").scrollTop = $("ed-form").scrollHeight;
     $("ed-run").disabled = true;
     compare(false);
-    message("正在处理，完成后保存为新版本…");
+    const stop = local() ? message("正在处理…") : ticking($("ed-status"), "正在处理，通常要半分钟到两分钟。");
+    $("ed-status").classList.remove("bad");
     try {
       if (painting()) {
         const blob = await new Promise((resolve) => mask.toBlob(resolve, "image/png"));
@@ -281,8 +286,9 @@ const ImageEditor = (() => {
       $("ed-run").hidden = true;
       $("ed-done").hidden = false;
       $("ed-cost").textContent = "";
-      message("已保存新版本。可切换原图检查效果。");
-    } catch (e) { message(e.message, true); }
+      stop?.();
+      message(response.note || "已保存新版本。可切换原图检查效果。");
+    } catch (e) { stop?.(); message(e.message, true); }
     finally {
       running = $("ed-close").disabled = false;
       $("ed-controls").disabled = !!output;

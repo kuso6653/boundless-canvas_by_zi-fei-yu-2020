@@ -42,7 +42,7 @@ def drafts(c, path, gate):
 
 
 def test_script_validation_and_receipt(world):
-    w = world()
+    w = world(stock=False)
     _, c = ready(w)
     path = "/api/boards/" + new_board(c)
     gate = Scripted()
@@ -88,7 +88,7 @@ def adopt(c, path, field):
 
 def test_three_shots_retry_and_tail(world, tmp_path):
     av = pytest.importorskip("av")
-    w = world()
+    w = world(stock=False)
     _, c = ready(w)
     path = "/api/boards/" + new_board(c)
     barrier = threading.Barrier(2, timeout=5)
@@ -164,8 +164,23 @@ def test_three_shots_retry_and_tail(world, tmp_path):
         assert all(near(frames[i*24+10], rgb) for i, rgb in enumerate([(255,0,0),(0,128,0),(0,0,255)]))
 
 
+def test_collect_can_adopt_but_never_replaces_a_choice(world):
+    w = world(stock=False)
+    _, c = ready(w)
+    path = "/api/boards/" + new_board(c)
+    ids = ["shot01", "shot02"]
+    ok(c.post(path, json=project([], shots=[shot(i, action=i) for i in ids])))
+    image = save(c, "image")
+    p = preview(c, path, "image", image, ids)
+    act(c, path, "confirm", p)
+    wait(c, path, p, ["done", "done"])
+    ok(c.post(path+"/batches/collect", json={"id": p["id"], "rev": c.get(path).json()["rev"], "adopt": True}))
+    shots = c.get(path).json()["shots"]
+    assert all(s["image"] and s["image"] == s["images"][0] for s in shots)
+
+
 def test_expiry_changes_cancel_and_unknown(world):
-    w = world()
+    w = world(stock=False)
     gate, c = ready(w)
     path = "/api/boards/" + new_board(c)
     ids = ["shot01", "shot02"]
@@ -197,7 +212,7 @@ def test_expiry_changes_cancel_and_unknown(world):
     wait(c, path, v, ["unknown"])
     assert len(gate.orders) == 1
     w.studio.stop()
-    restored = world(users=w.users)
+    restored = world(stock=False, users=w.users)
     g = Provider()
     restored.studio.personal_http = g.http()
     a = restored.client("小明")
@@ -207,7 +222,7 @@ def test_expiry_changes_cancel_and_unknown(world):
 
 def test_remote_batch_restart_tracks_original_job(world):
     from test_boards import image_card, upload
-    w = world()
+    w = world(stock=False)
     gate, c = ready(w)
     path = "/api/boards/" + new_board(c)
     video = save(c, "video")
@@ -223,9 +238,9 @@ def test_remote_batch_restart_tracks_original_job(world):
     until(lambda: w.studio.jobs[jid].remote)
     w.studio.stop()
     release.set()
-    until(lambda: jid not in w.studio.api_lives)
+    until(lambda: jid not in w.studio.lives)
     assert len(gate.orders) == 1
-    up = world(users=w.users, start=False)
+    up = world(stock=False, users=w.users, start=False)
     again = Provider()
     up.studio.personal_http = again.http()
     up.studio.start()
@@ -239,7 +254,7 @@ def test_remote_batch_restart_tracks_original_job(world):
 
 def test_plan_rejects_rotated_binding(world):
     from test_providers import PATH
-    w = world()
+    w = world(stock=False)
     gate, c = ready(w)
     path = "/api/boards/" + new_board(c)
     image = save(c, "image")

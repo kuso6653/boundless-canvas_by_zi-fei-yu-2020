@@ -1,3 +1,0 @@
-# H3_BACKEND=colab 时在服务器上另装。固定的是线上跑过的版本
-google-colab-cli==0.8.1
-google-auth-oauthlib==1.6.0

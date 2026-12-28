@@ -42,11 +42,12 @@ const Pictures = (() => {
   function sync() {
     const next = (state.models?.models || []).filter((m) => m.category === "image");
     const preferred = state.models?.defaults.image;
+    $("picture-config").hidden = $("ed-config").hidden = !state.access.personal;
     const key = JSON.stringify([next, preferred]);
     if (key !== signature) {
       models = next;
       signature = key;
-      const choices = next.map((m) => el("option", { value: m.id, textContent: m.name + " · " + m.model }));
+      const choices = next.map((m) => el("option", { value: m.id, textContent: fullName(m) }));
       if (!preferred) choices.unshift(el("option", { value: "", textContent: choices.length ? "请选择模型" : "未配置图片模型" }));
       select.replaceChildren(...choices);
       select.value = preferred || "";
@@ -54,6 +55,7 @@ const Pictures = (() => {
     }
     if (!started) {
       started = true;
+      restore();
       if (new URL(location.href).searchParams.get("mode") === "image") mode(true);
     }
   }
@@ -61,16 +63,18 @@ const Pictures = (() => {
   function updateForm() {
     const cap = limit();
     $("picture-cap").textContent = !selected() ? "请选择可用模型，已有作品仍可查看。" :
-      cap ? "可用文生图和图生图，实际编辑能力取决于服务商。" : "仅文生图。如服务商支持编辑，可在配置中选择相应协议。";
-    if (selected()) $("picture-cap").textContent += " " + modelFee(selected());
+      (cap ? "可以只写描述生成，也可以放参考图修改。" : "这个模型只能按描述生成，不能放参考图。") + (selected().price ? modelFee(selected()) + "。" : "");
     $("picture-mode").textContent = sources.length ? "图生图" : "文生图";
-    $("source-count").textContent = sources.length + " / " + cap;
+    $("source-count").textContent = cap ? sources.length + " / " + cap : "";
     $("add-source").disabled = saving || sources.length >= cap;
     $("import-picture").disabled = saving;
     $("picture-run").disabled = saving || !selected() || sources.length > cap;
     if (sources.length > cap) $("picture-cap").textContent = "参考图数量超出当前模型的上限，请移除多余图片或切换模型。";
     $("picture-run").textContent = saving ? "处理中…" : sources.length ? "生成新版本" : "生成一张图片";
     select.disabled = saving || !models.length;
+    $("picture-bill").textContent = !selected() ? "" : selected().shared ?
+      "使用管理员提供的接口，费用由站点承担。" : "使用你自己配置的接口，服务商从你的账户扣费。";
+    keep();
     $("sources").replaceChildren(...sources.map((item, i) => {
       const move = el("button", { type: "button", textContent: "前移", disabled: saving || !i });
       move.onclick = () => { sources.splice(i - 1, 0, ...sources.splice(i, 1)); updateForm(); };
@@ -80,6 +84,27 @@ const Pictures = (() => {
         el("span", { textContent: i ? "参考图 " + i : "原图" }), move, remove);
     }));
   }
+
+  let draftReady = false, draftTimer = 0;
+  function keep() {
+    if (!draftReady) return;
+    clearTimeout(draftTimer);
+    draftTimer = setTimeout(() => Drafts.set("picture", { prompt: $("picture-prompt").value, sources: sources.map((s) => s.id), ratio: $("picture-ratio").value }), 300);
+  }
+  async function restore() {
+    const draft = await Drafts.get("picture");
+    if (draft && !$("picture-prompt").value && !sources.length) {
+      $("picture-prompt").value = draft.prompt || "";
+      $("picture-ratio").value = draft.ratio || "";
+      for (const id of draft.sources || []) {
+        try { await get("/api/pictures/" + id); sources.push({ id }); } catch { /* 图片已经删了 */ }
+      }
+    }
+    draftReady = true;
+    updateForm();
+  }
+  $("picture-prompt").addEventListener("input", keep);
+  $("picture-ratio").addEventListener("change", keep);
 
   async function upload(files, importOnly = false) {
     if (saving || !files.length || modal.open) return;
@@ -111,28 +136,34 @@ const Pictures = (() => {
     if (!prompt) return report("请填写画面描述。", true);
     saving = true;
     updateForm();
-    report("正在生成，完成后自动保存到图片作品。");
+    report(" ");
+    const stop = ticking($("picture-status"), "正在生成，通常要半分钟到两分钟。");
+    const waiting = el("div", { className: "picture-tile pending" }, el("div", { className: "beam" }), el("strong", { textContent: prompt }), el("small", { textContent: "生成中，可以离开这个页面" }));
+    if (gallery.page === 1 && !favorites) { $("picture-empty").hidden = true; $("picture-grid").prepend(waiting); }
     try {
       const response = await send("/api/create/content", { category: "image", id: row.id,
-        revision: row.revision, prompt, sources: sources.map((s) => s.id) });
+        revision: row.revision, prompt, sources: sources.map((s) => s.id), ratio: $("picture-ratio").value });
+      stop();
       report("已保存图片 " + response.asset.width + " × " + response.asset.height + "。");
       changed();
-    } catch (e) { failed(e); }
-    finally { saving = false; updateForm(); }
+    } catch (e) { stop(); failed(e); }
+    finally { stop(); waiting.remove(); saving = false; updateForm(); }
   };
 
-  const kind = (row) => ({ inpaint: "局部重绘", outpaint: "扩图", upscale: "高清放大", cutout: "移除背景",
+  const kind = (row) => ({ inpaint: "局部重绘", outpaint: "扩图", upscale: "放大尺寸", cutout: "移除背景",
     erase: "手动去背景", upload: "上传", edit: "图生图", generate: "文生图" })[row.operation] || "素材";
   function draw() {
     const { page, pages, items, total } = gallery;
     $("picture-total").textContent = total + " 张";
+    $("picture-total").title = gallery.limit ? `含画布和素材库在内，已存 ${gallery.stored} 张，最多 ${gallery.limit} 张` : "";
+    if (gallery.stored > gallery.limit * 0.8) $("picture-total").textContent += `，素材已存 ${gallery.stored}/${gallery.limit}`;
     $("picture-empty").hidden = !!items.length;
     $("picture-empty").textContent = favorites ? "还没有收藏，打开图片即可收藏。" : "用一句描述生成第一张图，或上传原图开始修改。";
     $("picture-grid").replaceChildren(...items.map((row) => {
       const button = el("button", { type: "button", className: "picture-tile" },
         el("img", { src: thumb(row.id), alt: row.prompt || "上传的图片" }),
         el("span", { className: "tag", textContent: (row.favorite ? "★ " : "") + kind(row) }),
-        el("strong", { textContent: row.prompt || "上传的原图" }),
+        el("strong", { textContent: brief(row.prompt || "") || "上传的原图" }),
         el("small", { textContent: row.width + " × " + row.height + " · " + day(row.created * 1000) }));
       button.onclick = () => preview(row);
       return button;
@@ -174,6 +205,7 @@ const Pictures = (() => {
 
   function preview(row) {
     modal.querySelector(".picture-details").scrollTop = 0;
+    $("picture-remove").disarm?.();
     const seq = ++previewTicket;
     current = row;
     const index = gallery.items.findIndex((item) => item.id === row.id);
@@ -275,6 +307,23 @@ const Pictures = (() => {
       if (modal.open) preview(result);
     });
     else report("请等待当前操作完成。", true);
+  };
+  $("picture-remove").onclick = async () => {
+    const row = current, node = $("picture-remove");
+    if (saving) return report("请等待当前操作结束。", true);
+    if (!sure(node, "删了找不回来，确定删除？")) return;
+    node.disabled = true;
+    try {
+      await send("/api/library/delete", { kind: "image", id: row.id, rev: row.meta_rev || 0 });
+      const at = sources.findIndex((s) => s.id === row.id);
+      if (at >= 0) sources.splice(at, 1);
+      if (picked?.asset === row.id) setPicked(null);
+      modal.close();
+      updateForm();
+      await load(gallery.page);
+      report("图片已删除。");
+    } catch (e) { failed(e); }
+    finally { node.disabled = false; }
   };
   $("picture-frame").onclick = () => useFrame(current);
   $("picture-reference").onclick = () => addCurrent(false);

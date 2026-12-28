@@ -33,7 +33,7 @@ class Gemini(Provider):
 
 @pytest.mark.parametrize("field", ["inlineData", "inline_data"])
 def test_gemini_picture_and_text(world, field):
-    w = world()
+    w = world(stock=False)
     _, c = ready(w)
     gate = Gemini(field)
     w.studio.personal_http = gate.http()
@@ -62,7 +62,7 @@ def test_gemini_picture_and_text(world, field):
     (429, "busy", 429, "限流"), (404, "model missing", 400, "路径"),
     (403, "insufficient balance", 402, "余额")])
 def test_provider_errors(world, code, detail, expected, hint):
-    w = world()
+    w = world(stock=False)
     _, c = ready(w)
     row = save(c, "image", protocol="gemini")
     gate = Gate(order=Reply(code, {"error": {"message": detail + " " + KEY}}))

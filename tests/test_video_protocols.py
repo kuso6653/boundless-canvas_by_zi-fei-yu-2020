@@ -54,7 +54,7 @@ class Native(Provider):
      "/proxy/api/v3/contents/generations/tasks/ark-42")])
 @pytest.mark.parametrize("personal",[True, False])
 def test_native_video(world, kind, model, base, create, poll, personal):
-    w = application(world(start=False))
+    w = application(world(stock=False, start=False))
     gate = Native(kind)
     w.studio.http = w.studio.personal_http = gate.http()
     w.studio.start()
@@ -67,7 +67,7 @@ def test_native_video(world, kind, model, base, create, poll, personal):
                                                        api_key=KEY, name="测试接口")))
     cid = row["id"]
     state = ok(c.get("/api/state"))
-    assert not state["use_gpu"] and not state["gpu"] and KEY not in str(state) and SITE not in str(state)
+    assert KEY not in str(state) and SITE not in str(state)
     assert state["channels"][0]["max_refs"] == 0
     assert post(c,channel=cid,seconds="31").status_code == 400
     assert c.post("/api/jobs",data={"prompt":"春天","channel":cid},
@@ -89,21 +89,14 @@ def test_native_video(world, kind, model, base, create, poll, personal):
     assert image.startswith("data:image/jpeg;base64,")
     assert base64.b64decode(image.split(",")[1]) == w.studio.image_path(w.studio.jobs[jid]).read_bytes()
     assert w.studio.video_path(w.studio.jobs[jid]).read_bytes() == gate.video
-    assert not w.studio.queue and not hasattr(w.studio, "_thread")
     if kind == "seedance":
         assert body["ratio"] == "adaptive"
 
 
-def test_migrate_gpu_default_and_block_legacy_requests(world):
-    w = world(start=False)
-    c = w.client("小明")
-    ok(c.post("/api/my-config/default",json={"channel":""}))
-    w.studio.prefs.update({"use_gpu":True})
-    w.studio.online = True
-    old = submit(c,channel="gpu")
-    application(w)
+def test_legacy_gpu_default_needs_new_choice_and_old_routes_are_gone(world):
+    w = application(world(stock=False, start=False))
+    w.studio.personal.update(w.studio.config.users["小明"], default="")      # 旧版本里选的是显卡
     w.studio.start()
-    assert w.studio.jobs[old].status == "cancelled"
     a, c = w.client("管理员"), w.client("小明")
     assert a.post(SETTINGS,json={"use_gpu":True}).status_code == 400
     assert a.post("/api/gpu/start",json={}).status_code == 404
@@ -123,7 +116,7 @@ def test_migrate_gpu_default_and_block_legacy_requests(world):
 
 
 def test_native_batch_failure_and_legacy_config(world):
-    w = application(world(start=False))
+    w = application(world(stock=False, start=False))
     gate = Native("seedance", failure=True)
     w.studio.http = gate.http()
     a,c = w.client("管理员"),w.client("小明")
@@ -140,7 +133,7 @@ def test_native_batch_failure_and_legacy_config(world):
 
 
 def test_grok_resume_does_not_resubmit(world):
-    w = application(world(start=False))
+    w = application(world(stock=False, start=False))
     a = w.client("管理员")
     row = save(a,"video",protocol="grok",model="grok-imagine-video")
     gate = Native("grok")
@@ -151,7 +144,7 @@ def test_grok_resume_does_not_resubmit(world):
     until(lambda: w.studio.jobs[jid].remote)
     w.studio.stop()
     release.set()
-    until(lambda: jid not in w.studio.api_lives)
+    until(lambda: jid not in w.studio.lives)
     application(w)
     fresh = Native("grok")
     w.studio.personal_http = fresh.http()

@@ -36,7 +36,7 @@ def add(client, body):
 
 
 def test_suppliers_multiple_models_accounts_and_restart(world):
-    w = world()
+    w = world(stock=False)
     gate, a = ready(w)
     s = vendor(a)
     assert s["base_url"] == SITE and not editor(a)["models"]
@@ -62,12 +62,12 @@ def test_suppliers_multiple_models_accounts_and_restart(world):
     assert KEY not in (w.settings.data / "personal-channels.json").read_text()
     data = editor(a)
     w.studio.stop()
-    restored = world(users=w.users)
+    restored = world(stock=False, users=w.users)
     assert editor(restored.client("小明")) == data
 
 
 def test_supplier_security_access_and_deletion(world):
-    w = world()
+    w = world(stock=False)
     gate, a = ready(w)
     b = w.client("小红")
     s = vendor(a)
@@ -97,7 +97,7 @@ def test_supplier_security_access_and_deletion(world):
 
 
 def test_legacy_default_and_capabilities(world):
-    w = world()
+    w = world(stock=False)
     gate = enable_and_connect(w)
     a = w.client("小明")
     assert a.post(ROOT, json=CONFIG).status_code == 200
@@ -124,7 +124,7 @@ def test_legacy_default_and_capabilities(world):
 
 
 def test_inflight_protection_and_moving_existing_model(world):
-    w = world()
+    w = world(stock=False)
     _, a = ready(w)
     old = save(a, "video")
     original, = editor(a)["suppliers"]
@@ -146,7 +146,7 @@ def test_inflight_protection_and_moving_existing_model(world):
 
 
 def test_legacy_same_credentials_grouped_without_merging_separate_accounts(world):
-    w = world()
+    w = world(stock=False)
     _, a = ready(w)
     text = save(a, "text")
     image = save(a, "image")

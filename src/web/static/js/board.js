@@ -17,6 +17,9 @@ const view = { x: 0, y: 0, k: 1 };
 let chosen = new Set();
 let generationCard = null;  // 选中图片只用于操作卡片，生成面板需单独打开。
 let past = [];              // 撤销用的快照
+let future = [];            // 重做用的快照
+let saveFailed = false;
+let lastReply = "";         // 上一次收到的内容，没变就不重画
 let misses = 0;
 let timer = 0;
 let saveTimer = 0;
@@ -82,14 +85,74 @@ async function openBoard(id, keepView, initial) {
   profileCards = full.profiles || {};
   board = { id: full.id, name: full.name, rev: full.rev, cards: full.cards, story: full.story,
     settings: full.settings || {}, links: full.links || [], cast: full.cast || [], shots: full.shots || [] };
+  saveFailed = false;
+  lastReply = "";
   BoardFlow.reset();
   Shots.reset(keepView);
   if (!keepView) { chosen.clear(); past = []; drafts.clear(); batches.clear(); }
+  if (!past.length) future = [];
   chosen = new Set([...chosen].filter(card));
   dirty = false;
   history.replaceState(null, "", `#${id}`);
   render();
-  if (!keepView) fitAll();
+  if (!keepView) { fitAll(); await recover(); }
+}
+
+// ---------- 本机备份 ----------
+// 改动先记在这台浏览器里，服务器确认保存后才删。断网、误关页面后再打开能找回。
+const backupName = (id) => "board:" + id;
+const boardBody = (b = board) => ({ schema: 2, rev: b.rev, name: b.name, cards: b.cards, story: b.story,
+  settings: b.settings, links: b.links, cast: b.cast, shots: b.shots });
+
+// 比较画布内容是否一样。服务器会把坐标取到一位小数、调整字段顺序，这里忽略这些差别
+const canon = (v) => (Array.isArray(v) ? v.map(canon) : v && typeof v === "object" ?
+  Object.fromEntries(Object.keys(v).sort().filter((k) => v[k] != null).map((k) => [k, canon(v[k])])) :
+  typeof v === "number" ? Math.round(v) : v);
+const contentOf = (b) => JSON.stringify(canon([b.name, b.cards, b.story, b.settings, b.links, b.cast, b.shots]));
+let unconfirmed = null;     // {id, content}：发出去了、还没收到答复的那次保存
+const keepBackup = (b) => Drafts.set(backupName(b.id), { ...boardBody(b), sent: unconfirmed?.id === b.id ? unconfirmed.content : null });
+
+// 版本对不上时，看看是不是自己上一次其实已经存上了（关页面时发出的、或答复丢在路上的）
+async function mine(target, body) {
+  const full = await get("/api/boards/" + target.id).catch(() => null);
+  if (!full) return false;
+  const have = contentOf(full), latest = have === contentOf(body);
+  if (!latest && !(unconfirmed?.id === target.id && unconfirmed.content === have)) return false;
+  target.rev = full.rev;
+  if (!latest) dirty = true;
+  return true;
+}
+
+function markDirty() {
+  dirty = true;
+  keepBackup(board);
+  clearTimeout(saveTimer);
+  saveTimer = setTimeout(save, 500);
+  Shots.status();
+}
+
+async function recover() {
+  const id = board.id, kept = await Drafts.get(backupName(id));
+  if (!kept || board.id !== id || dirty) return;
+  const have = contentOf(boardBody());
+  if (contentOf(kept) === have) return Drafts.remove(backupName(id));
+  if (kept.rev === board.rev || kept.sent === have) {
+    if (kept.sent) unconfirmed = { id, content: kept.sent };
+    const { rev, schema, sent, ...content } = kept;
+    Object.assign(board, content);
+    markDirty();
+    render();
+    return toast("已找回上次没保存上的修改。");
+  }
+  if (confirm(`「${board.name}」有一份没保存上的修改，但画布后来在别处改过。要把那份修改另存为新画布吗？点“取消”会丢掉它。`)) {
+    const name = Array.from(kept.name).slice(0, 34).join("") + " 找回";
+    const made = await send("/api/boards", { name });
+    const { sent, ...content } = kept;
+    await send(`/api/boards/${made.id}?format=2`, { ...content, name, rev: 1 });
+    await Drafts.remove(backupName(id));
+    return openBoard(made.id);
+  }
+  await Drafts.remove(backupName(id));
 }
 
 function change(edit, undoable = true) {
@@ -97,6 +160,7 @@ function change(edit, undoable = true) {
   if (undoable) {
     past.push(BoardFlow.snapshot());
     if (past.length > 60) past.shift();
+    future = [];
   }
   edit();
   board.story = board.story.filter((id) => card(id));
@@ -104,10 +168,8 @@ function change(edit, undoable = true) {
   board.cast = board.cast.filter(card);
   Shots.clean();
   chosen = new Set([...chosen].filter(card));
-  dirty = true;
   render();
-  clearTimeout(saveTimer);
-  saveTimer = setTimeout(save, 500);
+  markDirty();
 }
 
 async function save(keepalive = false) {
@@ -117,45 +179,71 @@ async function save(keepalive = false) {
   if (!dirty || Shots.blocked()) return;
   const target = board;
   dirty = false;
-  const path = "/api/boards/" + board.id + "?format=2";
-  const body = { schema: 2, rev: board.rev, name: board.name, cards: board.cards, story: board.story,
-    settings: board.settings, links: board.links, cast: board.cast, shots: board.shots };
-  const request = keepalive === true ? fetch(path, { method: "POST", keepalive: true,
-    headers: { "Content-Type": "application/json", "X-CSRF-Token": state.me.csrf }, body: JSON.stringify(body) })
+  const path = "/api/boards/" + target.id + "?format=2";
+  const text = JSON.stringify(boardBody(target)), body = JSON.parse(text);
+  const before = unconfirmed;
+  if (!before || before.id !== target.id) unconfirmed = { id: target.id, content: contentOf(body) };
+  keepBackup(target);
+  // 关页面时用的发送方式有 64 KB 上限，超过的只能靠本机备份和离开提醒
+  const request = keepalive === true && new Blob([text]).size < 60000 ? fetch(path, { method: "POST", keepalive: true,
+    headers: { "Content-Type": "application/json", "X-CSRF-Token": state.me.csrf }, body: text })
     .then(async (r) => {
       const data = await r.json();
-      if (!r.ok) throw new Error(data.error || "画布保存失败。");
+      if (!r.ok) throw Object.assign(new Error(data.error || "画布保存失败。"), { status: r.status });
       return data;
     }) : send(path, body);
   saving = request
-    .then((r) => { target.rev = r.rev; })
+    .then((r) => {
+      target.rev = r.rev;
+      saveFailed = false;
+      unconfirmed = null;
+      if (!dirty) return Drafts.remove(backupName(target.id));
+      keepBackup(target);
+    })
     .catch(async (e) => {
+      if (/别的窗口/.test(e.message) && await mine(target, body)) {
+        saveFailed = false;
+        unconfirmed = null;
+        if (dirty) saveTimer = setTimeout(save, 200);
+        else Drafts.remove(backupName(target.id));
+        return;
+      }
       dirty = true;
+      saveFailed = true;
       toast(e.message);
       if (/别的窗口/.test(e.message) && target === board) Shots.conflict();
-      else saveTimer = setTimeout(save, 4000);
+      else if (!e.status || e.status >= 500) saveTimer = setTimeout(save, 4000);
     })
     .finally(() => { saving = null; Shots.status(); });
+  Shots.status();
   await saving;
 }
 
-function undo() {
-  const last = past.pop();
-  if (last) change(() => {
-    [board.cards, board.story, board.links, board.settings, board.cast, profileCards, board.name, board.shots] = JSON.parse(last);
+function travel(from, to) {
+  const step = from.pop();
+  if (!step) return;
+  to.push(BoardFlow.snapshot());
+  change(() => {
+    [board.cards, board.story, board.links, board.settings, board.cast, profileCards, board.name, board.shots] = JSON.parse(step);
     $("dock").dataset.key = "";
     board.cards = board.cards.filter((c) => c.type !== "video" || jobOf(c));
   }, false);
 }
+const undo = () => travel(past, future);
+const redo = () => travel(future, past);
 
 async function poll() {
   clearTimeout(timer);
   const asked = board?.id;
+  let same = false;
   try {
-    const next = initialState() || await get("/api/state" + (asked ? `?board=${asked}` : ""));
+    const next = initialState() || await get("/api/state?summary=1" + (asked ? `&board=${asked}` : ""));
     state = next;
     stateAt = performance.now();
     misses = 0;
+    const reply = JSON.stringify(next);
+    same = reply === lastReply;
+    lastReply = reply;
     if (asked && asked === board.id) {
       absorb(next.board);
       if (next.board.rev > board.rev && !dirty && !saving && !Shots.blocked()) {
@@ -172,12 +260,12 @@ async function poll() {
     misses++;
   }
   if (board) {
-    render();
+    if (!same || misses) render();
     if (!misses && asked === board.id) showCompleted();
   }
   clearTimeout(timer);
   const busy = [...jobs.values()].some(active) || film?.status === "running" || Shots.exporting();
-  timer = setTimeout(poll, document.hidden ? (busy ? 8000 : 30000) : 2500);
+  timer = setTimeout(poll, document.hidden ? (busy ? 8000 : 30000) : busy || misses ? 2500 : 10000);
 }
 
 // ---------- 视野 ----------
@@ -320,12 +408,13 @@ function render() {
   routeNotice($("offline"), lost);
   if (state) {
     $("me").textContent = state.me.name;
-    const { used, limit } = state.today;
-    $("today").textContent = limit === null ? `今天做了 ${used} 条` : `今天还能做 ${Math.max(0, limit - used)} 条`;
+    markAdmin();
+    showToday($("today"));
   }
   $("board-name").textContent = board.name;
   document.title = `${board.name} - 无界画布`;
   $("undo").disabled = !past.length;
+  $("redo").disabled = !future.length;
   $("tidy").disabled = $("fit").disabled = !board.cards.length;
   $("start").hidden = board.cards.length > 0;
   for (const [id, node] of nodes) if (!card(id)) { node.remove(); nodes.delete(id); }
@@ -335,6 +424,8 @@ function render() {
   drawDock();
   drawStory();
   drawWorks();
+  drawSmall();
+  Shots.status();
 }
 
 function drawCard(c) {
@@ -354,19 +445,16 @@ function drawCard(c) {
   node.style.transform = `translate(${c.x}px, ${c.y}px)`;
   node.firstChild.style.height = `${s.h - (c.type === "video" ? TEXT : 0)}px`;
   node.setAttribute("aria-selected", chosen.has(c.id));
+  BoardFlow.badge(node, c);
   if (!j) return;
   const wait = left(j.remaining_s || 0);
   if (j.status === "running") {
     node.firstChild.classList.toggle("idle", !j.step);
-    if (j.step && node.dataset.step !== String(j.step)) {     // 光束和帧尺匀速走向下一步该到的位置
-      node.dataset.step = j.step;
-      node.style.setProperty("--pace", `${Math.min(30, Math.max(0.4, wait / (j.steps - j.step + 1)))}s`);
-      node.style.setProperty("--done", Math.min(100, ((j.step + 1) / j.steps) * 100));
-    }
+    node.style.setProperty("--pace", "2.5s");
+    node.style.setProperty("--done", j.step || 0);
   }
-  const mark = j.status === "running" ? (j.stopping ? "正在取消" : j.phase === "waiting_gpu" ? "正在等显卡" : j.remaining_s ? `还要约 ${span(wait)}` : "正在生成中") :
-    j.status === "queued" ? (j.hold ? HOLD[j.hold].short : j.ahead ? `前面 ${j.ahead} 条` : left(j.wait_s || 0) > 20 ? "下一条就是" : "马上开始") :
-    j.status === "failed" ? "没做成" : j.status === "cancelled" ? "已取消" : !j.video ? "文件不在了" : j.silent ? "没声音" : "";
+  const mark = j.status === "running" ? (j.stopping ? "正在取消" : j.remaining_s ? `预计还要 ${span(wait)}` : j.step ? `生成中 ${j.step}%` : "生成中") :
+    j.status === "failed" ? (j.refetch ? "没取到" : "没做成") : j.status === "cancelled" ? "已取消" : !j.video ? "文件不在了" : j.silent ? "没声音" : "";
   const tag = node.querySelector(".mark");
   tag.textContent = mark;
   tag.hidden = !mark;
@@ -389,7 +477,7 @@ function buildCard(c, j) {
     face.append(img(""));
     node.classList.add("photo");
     node.setAttribute("aria-label", "图片");
-    node.title = "左键拖动，右键打开生成面板，双击预览";
+    node.title = "点一下选中，拖动可移动，双击放大";
   } else {
     const pale = !j || j.status !== "done";
     face.append(img(pale ? "dim" : ""));
@@ -397,11 +485,11 @@ function buildCard(c, j) {
       face.classList.add("lit");
       face.append(img("color"), el("div", { className: "beam" }));
       node.classList.add("making");
-      node.style.setProperty("--done", j.step ? (j.step / j.steps) * 100 : 0);
+      node.style.setProperty("--done", j.step || 0);
     }
     node.append(el("span", { className: "mark", hidden: true }), el("span", { className: "order", hidden: true }),
-      el("div", { className: "ruler" }), el("p", { className: "text", textContent: j ? j.prompt : "这条作品已经不在了" }));
-    node.setAttribute("aria-label", `视频：${j ? j.prompt.slice(0, 40) : "已不在"}`);
+      el("div", { className: "ruler" }), el("p", { className: "text", textContent: j ? brief(j.prompt) : "这条作品已经不在了" }));
+    node.setAttribute("aria-label", `视频：${j ? brief(j.prompt).slice(0, 40) : "已不在"}`);
     if (ready(c)) {
       previewOnHover(node, face, clip(c));
       const at = (done, pace) => { node.style.setProperty("--pace", pace); node.style.setProperty("--done", done); };
@@ -445,26 +533,35 @@ function drawDock() {
   const dock = $("dock"), cards = chosenCards();
   const only = cards.length === 1 ? cards[0] : null;
   if (only?.id !== generationCard) generationCard = null;
-  const closed = !cards.length || (only?.type === "image" && !generationCard);
+  const closed = !cards.length;
   dock.hidden = closed || dragging;
   if (closed) {
     dock.dataset.key = "";
     dock.replaceChildren();
     return;
   }
-  const key = cards.map((c) => `${c.id}${c.type === "video" ? `${jobOf(c)?.status}${jobOf(c)?.hold || ""}${jobOf(c)?.stopping || ""}${jobOf(c)?.sent || ""}` : ""}${board.story.includes(c.id)}`).join() +
-    (only?.type === "image" ? `${state?.tiers.map((t) => t.id).join()}|${state?.use_gpu}|${channelList().map((c) => c.id + c.name).join()}` : "");
+  const key = generationCard + cards.map((c) => `${c.id}${c.type === "video" ? `${jobOf(c)?.status}${jobOf(c)?.refetch || ""}${jobOf(c)?.stopping || ""}${jobOf(c)?.sent || ""}` : ""}${board.story.includes(c.id)}`).join() +
+    (only?.type === "image" ? `${state?.tiers.map((t) => t.id).join()}|${channelList().map((c) => c.id + c.name).join()}` : "");
   if (dock.dataset.key !== key) {
     dock.dataset.key = key;
     dock.className = "dock";
     dock.replaceChildren();
     if (!only) dockMany(dock, cards);
     else if (BoardFlow.special(only)) BoardFlow.dock(dock, only);
-    else if (only.type === "image") { BoardFlow.engineFor(only); dockWrite(dock, only); }
+    else if (only.type === "image") {
+      if (generationCard) { BoardFlow.engineFor(only); dockWrite(dock, only); }
+      else dockImage(dock, only);
+    }
     else dockVideo(dock, only);
   }
-  if (only?.type === "image") dockEstimate(only);
+  if (only?.type === "image" && generationCard) dockEstimate(only);
   placeDock();
+}
+
+function dockImage(dock, c) {
+  dock.append(button("生成视频", () => choose([c.id], true), "film", "calm key"),
+    button("放大看", () => look([c]), "full"), button("加入分镜", () => Shots.attach(c)), el("hr"),
+    button("移出画布", () => drop([c]), "x"));
 }
 
 function placeDock() {
@@ -560,7 +657,7 @@ function dockWrite(dock, c) {
     tabbing = false;
     nodes.get(c.id)?.focus({ preventScroll: true });
   });
-  const extras = [button("生成图片", () => BoardFlow.review(c, "image", ask.value), "", "calm key"),
+  const extras = [button("生成图片", () => BoardFlow.review(c, "image", ask.value), "", "quiet"),
     button("放大 2 倍", () => BoardFlow.upscale(c), "", "quiet"), button("节点设置", () => BoardFlow.settings(c), "", "quiet")];
   extras.push(button("加入分镜", () => Shots.attach(c), "", "quiet"));
   if (profileCards[c.id]) {
@@ -579,37 +676,19 @@ function dockWrite(dock, c) {
     ask, much, ...BoardFlow.inputs(c), ...(extras.length ? [el("div", { className: "ct-line" }, ...extras)] : []), refs,
     ...(engines.length ? [el("fieldset", { className: "tiers engines", ariaLabel: "用哪边生成" }, ...engines)] : []),
     el("div", { id: "dock-size", className: "setting", hidden: true }), modes,
-    el("p", { className: "cost", id: "eased", hidden: true }),
     el("p", { className: "cost", id: "cost" }), el("div", { className: "row" }, seg, go),
     el("p", { className: "cost" }, "请不要用他人照片做冒充或违法的内容。"),
     el("div", { className: "row foot" }, button("放大看这张图", () => look([c]), "", "quiet"), button("移出画布", () => drop([c]), "", "quiet")));
 }
 let copies = 1;             // 一次出几条
-let tierPicked = false;     // 自己选过画质，就不再替他选
-let eased = false;          // 因为人多替他选过快速
 const cardRefs = new Map(); // 画布上某张图带着的参考图 [{url, blob}]
-
-function easeTier() {       // 只替用户选一次，人少了也不跳回去
-  if (tierPicked || eased || engine || state.queue.suggest !== "fast" || !state.tiers.some((t) => t.id === "fast")) return;
-  eased = tier !== "fast";
-  tier = "fast";
-}
-
-function turnsNote(j) {
-  return "大家一人一条轮着来" + (j.hold ? "。" : "，有人加入时时间会变。");
-}
 
 function dockEstimate(c) {
   if (!state || !$("cost")) return;
   routeNotice($("offline"), misses > 1);
-  easeTier();
   const ratio = ratioOf(c), refresh = () => dockEstimate(c);
   drawOptions($("dock-length"), $("dock-size"), refresh);
-  drawModes(ratio, cardRefs.get(c.id)?.length || 0, copies, (id) => {
-    tier = id;
-    tierPicked = true;
-    refresh();
-  }, eased && !tierPicked, misses > 1);
+  drawModes(ratio, (id) => { tier = id; refresh(); });
   $("dock").querySelectorAll(".engines input").forEach((r) => { r.checked = r.value === engine; });
   const unsupported = (cardRefs.get(c.id)?.length || 0) > videoRefLimit();
   const add = $("dock").querySelector(".ref-mini button");
@@ -629,17 +708,18 @@ function dockVideo(dock, c) {
     dock.append(button("加入分镜", () => Shots.attach(c)));
     dock.append(button("接着拍", () => goOn(c, null), "next", "calm key"), button("换个版本", () => another(c), "branch"), storyButton([c]), el("hr"),
       button("放大看", () => look([c]), "full"), el("a", { className: "calm", href: clip(c) + "?download=1", download: j.filename }, icon("down"), "下载"));
-  } else if (j?.status === "queued") {
-    dock.append(el("p", { className: "count", textContent: turnsNote(j) }), button("取消排队", async () => { await send(`/api/jobs/${c.job}/cancel`); drop([c], false); await poll(); }, "x"));
   } else if (j?.status === "running") {
-    if (j.sent) dock.append(el("p", { className: "count", textContent: "已经提交，不能中断，离开页面也会做完" }));
-    else if (j.stopping) dock.append(el("p", { className: "count", textContent: "正在取消" }));
+    if (j.stopping) dock.append(el("p", { className: "count", textContent: "正在取消，还没发给服务商，不会扣费" }));
+    else if (j.sent) dock.append(el("p", { className: "count", textContent: "已经发给服务商，不能取消；离开页面也会继续" }));
     else {
-      const quit = button("取消制作", async () => { if (sure(quit, quitAsk(jobOf(c)))) { await send(`/api/jobs/${c.job}/cancel`); await poll(); } }, "x");
+      const quit = button("取消制作", async () => { if (sure(quit, "确定取消？")) { await send(`/api/jobs/${c.job}/cancel`); await poll(); } }, "x");
       dock.append(quit);
     }
   } else if (j?.status === "failed" || j?.status === "cancelled") {
-    dock.append(el("p", { className: "why", textContent: j.error || "这条取消了" }), button("重试", () => retry(c), "again"), button("换个版本", () => another(c), "branch"));
+    dock.append(el("p", { className: "why", textContent: j.error || "这条取消了" }));
+    if (j.refetch) dock.append(button("重新取片（不另扣费）", () => refetch(c), "down", "calm key"));
+    const redo = button("重新生成", () => { if (sure(redo, "会另外计费，确定？")) return retry(c); }, "again");
+    dock.append(redo, button("换个版本", () => another(c), "branch"));
   }
   dock.append(button("移出画布", () => drop([c]), "x"));
   if (j && !active(j)) {
@@ -696,7 +776,7 @@ function choose(ids, openGeneration = false) {
 
 async function addVideo(id, from, boardId) {
   // 先拿到任务的尺寸再摆，卡片大小才对
-  const got = await get("/api/state");
+  const got = await get("/api/state?page=1&watch=" + id);
   if (board.id !== boardId || !card(from.id)) return null;
   const j = got.jobs.find((x) => x.id === id);
   if (j) jobs.set(id, j);
@@ -774,10 +854,18 @@ async function retry(c) {
   retryOptions(form, j);
   for (const blob of await refsOf(j)) form.append("ref", blob, "ref");
   const { id } = await send("/api/jobs", form);
-  const fresh = (await get("/api/state")).jobs.find((x) => x.id === id);      // 接口任务不排队，直接就在做
-  jobs.set(id, fresh || { ...j, id, status: "queued", ahead: 0, error: null });
+  const fresh = (await get("/api/state?page=1&watch=" + id)).jobs.find((x) => x.id === id);
+  jobs.set(id, fresh || { ...j, id, status: "running", step: 0, sent: false, error: null, refetch: false });
   change(() => { card(c.id).job = id; }, false);
   batches.add({ ids: [c.id] });
+  await poll();
+}
+
+async function refetch(c) {      // 用原任务号再取一次成片，不另外下单
+  await send(`/api/jobs/${c.job}/refetch`);
+  jobs.set(c.job, { ...jobOf(c), status: "running", step: 0, sent: true, error: null, refetch: false });
+  batches.add({ ids: [c.id] });
+  $("dock").dataset.key = "";
   await poll();
 }
 
@@ -817,7 +905,7 @@ async function another(c) {
     } catch (e) { toast(e.message); }
   }
   if (jobOf(c).channel && channelList().some((x) => x.id === jobOf(c).channel)) { engine = jobOf(c).channel; enginePicked = true; }
-  if (state.tiers.some((t) => t.id === jobOf(c).tier)) { tier = jobOf(c).tier; tierPicked = true; }
+  if (state.tiers.some((t) => t.id === jobOf(c).tier)) tier = jobOf(c).tier;
   secs = canDo(jobOf(c).seconds);
   $("dock").dataset.key = "";
   choose([source.id], true);
@@ -867,15 +955,31 @@ async function addFiles(files, at) {
   if (board.cards.length === made.length) fitAll(); else reveal(...made);
 }
 
+let worksData = null, worksQuery = "", worksTicket = 0;
+
+async function loadWorks(page = worksData?.page || 1) {
+  const ticket = ++worksTicket;
+  const data = await get(`/api/works?page=${page}&q=${encodeURIComponent(worksQuery)}`);
+  if (ticket !== worksTicket) return;
+  worksData = data;
+  drawWorks();
+}
+
 function drawWorks() {
-  if ($("works").hidden || !state) return;
+  if ($("works").hidden || !worksData) return;
   const used = new Set(board.cards.map((c) => c.job));
-  const list = state.jobs.filter((j) => j.mine && j.status === "done" && j.video && !used.has(j.id));
-  const key = list.map((j) => j.id).join() || "none";
+  const { jobs: list, page, pages, total } = worksData;
+  const key = `${page}/${pages}/${total}/` + list.map((j) => `${j.id}${used.has(j.id)}`).join();
   if ($("works-list").dataset.key === key) return;
   $("works-list").dataset.key = key;
+  $("works-pages").hidden = pages < 2;
+  $("works-page").textContent = `${page} / ${pages}`;
+  $("works-prev").disabled = page <= 1;
+  $("works-next").disabled = page >= pages;
   $("works-list").replaceChildren(...(list.length ? list.map((j) => {
-    const node = el("button", { type: "button", title: j.prompt }, el("img", { src: media(j, "frame"), alt: j.prompt.slice(0, 60) }));
+    const there = used.has(j.id);
+    const node = el("button", { type: "button", title: there ? "已经在画布里了" : j.prompt, disabled: there },
+      el("img", { src: media(j, "frame"), alt: j.prompt.slice(0, 60) }), ...(there ? [el("span", { textContent: "已在画布" })] : []));
     node.style.setProperty("--ratio", j.width / j.height);
     node.addEventListener("click", () => {
       toggleWorks(false);
@@ -889,8 +993,35 @@ function drawWorks() {
       setTimeout(() => added.classList.remove("just-added"), 1400);
     });
     return node;
-  }) : [el("p", { textContent: "没有别的作品可放了。" })]));
+  }) : [el("p", { textContent: worksQuery ? "没有找到带这些字的视频。" : "还没有做好的视频。" })]));
 }
+
+// ---------- 手机上只读查看 ----------
+
+const narrowView = matchMedia("(max-width: 899px)");
+let smallKey = "", smallBoards = null;
+
+async function drawSmall() {
+  if (!narrowView.matches || !board) return;
+  const clips = (board.story.length ? board.story.map(card) : board.cards).filter(ready);
+  const key = [board.id, board.name, film?.id, film?.status, ...clips.map((c) => c.id)].join();
+  if (key === smallKey) return;
+  smallKey = key;
+  smallBoards ??= (await get("/api/boards")).boards;
+  const pick = el("select", { ariaLabel: "换一张画布" }, ...smallBoards.map((b) => el("option", { value: b.id, textContent: b.name })));
+  pick.value = board.id;
+  pick.onchange = guard(() => openBoard(pick.value));
+  const thumbs = el("div", { className: "small-clips" }, ...clips.map((c) => {
+    const node = el("button", { type: "button", ariaLabel: "看：" + jobOf(c).prompt.slice(0, 40) }, el("img", { src: picture(c), alt: "" }));
+    node.onclick = () => look([c]);
+    return node;
+  }));
+  const acts = el("div", { className: "small-acts" });
+  if (clips.length > 1) acts.append(button("连起来看", () => watchStory(clips), "play"));
+  if (film?.status === "done") acts.append(el("a", { className: "calm", href: `/api/films/${film.id}/video?download=1`, download: film.name }, icon("down"), "下载成片"));
+  $("small-boards").replaceChildren(pick, clips.length ? thumbs : el("p", { textContent: "这张画布里还没有做好的视频。" }), acts);
+}
+narrowView.addEventListener("change", () => { smallKey = ""; if (board) drawSmall(); });
 
 // ---------- 故事 ----------
 
@@ -923,8 +1054,8 @@ function drawStory() {
   if (reel.dataset.key !== key) {
     const focus = document.activeElement?.closest?.("#reel li[data-id]") && [document.activeElement.closest("li").dataset.id, document.activeElement.dataset.do];
     reel.dataset.key = key;
-    const start = (i) => el("time", { textContent: !clips.length ? (i ? clipTime(i * 5) : "0") : startOf(long, i) });
-    reel.replaceChildren(...clips.map((c, i) => reelItem(c, i, start(i))), ...(blank ? samples(start) : spare(clips.length, start)));
+    const start = (i) => el("time", { textContent: clips.length ? startOf(long, i) : "" });
+    reel.replaceChildren(...clips.map((c, i) => reelItem(c, i, start(i))), ...spare(clips.length, start));
     if (focus) reel.querySelector(`li[data-id="${focus[0]}"] [data-do="${focus[1]}"]`)?.focus();
     if (clips.length > told) reel.scrollLeft = reel.scrollWidth;      // 新加的一段在最后，让它露出来
     told = clips.length;
@@ -949,11 +1080,6 @@ function drawStory() {
 }
 
 const ruler = () => el("div", { className: "ruler" });
-function samples(start) {      // 空画布时台面上放个例子，和上面那张示意图对得上
-  return ["v1", "v4", "v3"].map((v, i) => el("li", { className: "sample" }, start(i), ruler(),
-    el("div", { className: `shot ${v}` }, el("img", { src: "/static/sample/train.jpg", alt: "" }), el("b", { textContent: i + 1 }))))
-    .concat(el("li", { className: "sample" }, start(3)));
-}
 function spare(n, start) {     // 后面空着的位置：看得出还能接，也能把一段拖到最后
   return Array.from({ length: n ? 1 : 4 }, (_, i) => {
     const item = el("li", { className: i ? "empty faint" : "empty" }, start(n + i), ruler(), el("div", { className: "shot" }, i ? "" : n ? "接第 " + (n + 1) + " 段" : "拖到这里"));
@@ -1008,14 +1134,14 @@ function openViewer(title, figures, cols, bar) {
   $("viewer-bar").replaceChildren(...bar);
   if (!$("viewer").open) $("viewer").showModal();
 }
-function figure(c, props) {      // props 给了就是一起放的画面，没给就是带进度条的播放器
+function figure(c, props) {      // props.plain 是一起放的画面，否则是带进度条的播放器
   const box = c.type === "image" ? el("div", {}, el("img", { src: picture(c, true), alt: "图片" })) :
     props.plain ? el("div", {}, el("video", { src: clip(c), poster: picture(c), playsInline: true, loop: true, muted: true, preload: "auto" })) :
       player(clip(c), picture(c), { silent: jobOf(c).silent, ...props });
   box.classList.add("fit");
   box.style.setProperty("--ratio", ratioOf(c));
   const name = c.type === "image" ? "图片" : jobOf(c).prompt;
-  return el("figure", {}, el("div", { className: "pane" }, box), el("figcaption", { textContent: name, title: name }));
+  return el("figure", {}, el("div", { className: "pane" }, box), el("figcaption", { textContent: brief(name), title: name }));
 }
 
 function look(cards, wait = false) {
@@ -1024,7 +1150,7 @@ function look(cards, wait = false) {
   if (cards.length === 1) {
     const c = cards[0], fig = figure(c, { wait });
     const v = fig.querySelector("video");
-    return openViewer(v ? "放大看" : "原图", [fig], 1, v ? [el("p", { textContent: "暂停在喜欢的画面，可以从那一帧接着拍。" }),
+    return openViewer(v ? "放大看" : "原图", [fig], 1, v && !narrowView.matches ? [el("p", { textContent: "暂停在喜欢的画面，可以从那一帧接着拍。" }),
       button("从这一帧接着拍", async () => { v.pause(); await goOn(c, v.currentTime); $("viewer").close(); $("ask")?.focus(); }, "next", "main")] : []);
   }
   const figs = cards.map((c) => figure(c, { plain: true }));
@@ -1057,7 +1183,8 @@ function look(cards, wait = false) {
 
 function watchStory(cards, title = "自由故事条 · 连播") {
   if (!cards.length) throw new Error("故事里的片段还没做好。");
-  const figs = cards.map((c) => figure(c, { once: true, wait: true }));
+  // 片段多时不一次全下载，只备好正在放的和下一段
+  const figs = cards.map((c) => figure(c, { once: true, wait: true, preload: "none" }));
   const note = el("p");
   const long = cards.map(lengthOf);
   const steps = figs.map((f, i) => {
@@ -1070,6 +1197,9 @@ function watchStory(cards, title = "自由故事条 · 连播") {
     steps.forEach((s, i) => { s.setAttribute("aria-current", i === n); s.firstChild.style.setProperty("--done", i < n ? 100 : 0); });
     figs.forEach((f, i) => { f.classList.toggle("off", i !== n); if (i !== n) f.querySelector("video").pause(); });
     const v = figs[n].querySelector("video");
+    const after = figs[n + 1]?.querySelector("video");
+    v.preload = "auto";
+    if (after) after.preload = "auto";
     v.currentTime = 0;
     v.muted = !loud;
     v.play().catch(() => {});
@@ -1244,7 +1374,8 @@ addEventListener("keydown", (e) => {
   if (typing) return;
   if (e.ctrlKey || e.metaKey) {
     if (e.key.toLowerCase() === "d" && chosen.size) { e.preventDefault(); return BoardFlow.duplicate(); }
-    if (e.key.toLowerCase() === "z" && !e.shiftKey) { e.preventDefault(); undo(); }
+    if (e.key.toLowerCase() === "z") { e.preventDefault(); e.shiftKey ? redo() : undo(); }
+    if (e.key.toLowerCase() === "y") { e.preventDefault(); redo(); }
     if (e.key.toLowerCase() === "a") { e.preventDefault(); choose(board.cards.map((c) => c.id)); }
     return;
   }
@@ -1280,8 +1411,15 @@ function toggleWorks(open) {
   $("works").hidden = !open;
   $("open-works").setAttribute("aria-expanded", open);
   $("works-list").dataset.key = "";
-  if (open) { chosen.clear(); render(); }
+  if (open) { chosen.clear(); render(); guard(loadWorks)(1); }
 }
+let worksTimer = 0;
+$("works-search").addEventListener("input", () => {
+  clearTimeout(worksTimer);
+  worksTimer = setTimeout(() => { worksQuery = $("works-search").value.trim(); guard(loadWorks)(1); }, 300);
+});
+$("works-prev").addEventListener("click", () => guard(loadWorks)(worksData.page - 1));
+$("works-next").addEventListener("click", () => guard(loadWorks)(worksData.page + 1));
 $("works-close").addEventListener("click", () => { toggleWorks(false); $("open-works").focus(); });
 $("start-works").addEventListener("click", () => toggleWorks($("works").hidden));
 $("zoom-in").addEventListener("click", () => zoomBy(1.25));
@@ -1297,6 +1435,7 @@ $("open-works").addEventListener("click", () => toggleWorks($("works").hidden));
 $("tidy").addEventListener("click", () => { change(tidy); fitAll(); });
 $("fit").addEventListener("click", () => fitAll());
 $("undo").addEventListener("click", undo);
+$("redo").addEventListener("click", redo);
 
 $("menu").addEventListener("toggle", guard(async () => {
   if (!$("menu").open) return;
@@ -1328,6 +1467,8 @@ $("board-delete").addEventListener("click", guard(async () => {
   clearTimeout(saveTimer);
   dirty = false;
   await send(`/api/boards/${board.id}/delete`);
+  await Drafts.remove(backupName(board.id));
+  smallBoards = null;
   $("menu").open = false;
   await firstBoard();
 }));
@@ -1343,12 +1484,19 @@ async function firstBoard(wanted) {
   await openBoard(boards.find((b) => b.id === wanted)?.id || boards[0]?.id || await createBoard(boards));
 }
 
-$("logout").addEventListener("click", guard(async () => { await Shots.flush(); await send("/api/logout"); location.replace("/login"); }));
+$("logout").addEventListener("click", guard(async () => { await Shots.flush(); await signOut(); }));
 addEventListener("resize", placeDock);
 matchMedia("(min-width: 900px)").addEventListener("change", (e) => { if (e.matches && board) fitAll(); });      // 窄屏时画布是藏着的，露出来要重新量
 // 页面离开和隐藏可能连续触发，交给同一套版本检查，避免重复保存。
 document.addEventListener("visibilitychange", () => { if (document.hidden) { if (dirty) save(true); } else poll(); });
 addEventListener("pagehide", () => { if (dirty && state) save(true); });
+addEventListener("beforeunload", (e) => {       // 关页时的发送救不回来的情况才问一句
+  if (!board || (!dirty && !saving)) return;
+  if (!saveFailed && new Blob([JSON.stringify(boardBody())]).size < 60000) return;
+  e.preventDefault();
+  e.returnValue = "";
+});
+setInterval(() => { if (board && !document.hidden) BoardFlow.tick(); }, 1000);
 setInterval(() => { if (board && !document.hidden && !dragging) board.cards.filter((c) => c.type === "video" && jobOf(c)?.status === "running").forEach(drawCard); }, 1000);
 
 (async function start() {
@@ -1357,5 +1505,5 @@ setInterval(() => { if (board && !document.hidden && !dragging) board.cards.filt
     if (!state) throw new Error();
     await firstBoard(location.hash.slice(1));
   } catch { toast("连不上服务，正在重试。", true); return setTimeout(start, 3000); }
-  toast("");
+  if ($("toast").textContent === "连不上服务，正在重试。") toast("");
 })();

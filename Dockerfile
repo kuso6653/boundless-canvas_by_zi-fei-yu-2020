@@ -2,8 +2,8 @@ FROM python:3.12-slim-bookworm
 
 WORKDIR /opt/boundless-canvas
 
-COPY requirements.txt ./
-RUN pip install --no-cache-dir -r requirements.txt
+COPY requirements.lock ./
+RUN pip install --no-cache-dir -r requirements.lock
 
 COPY src ./src
 COPY deploy/gateway_config.example.json ./gateway_config.example.json
@@ -20,4 +20,5 @@ EXPOSE 18117
 HEALTHCHECK --interval=30s --timeout=5s --start-period=20s --retries=3 \
     CMD python -c "import urllib.request; urllib.request.urlopen('http://127.0.0.1:18117/health', timeout=3)"
 
-CMD ["python", "src/gateway.py"]
+# 入口脚本把数据目录交给普通账号（10001）后再启动网站
+CMD ["python", "src/entry.py"]
