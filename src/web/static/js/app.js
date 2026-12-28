@@ -445,7 +445,11 @@ function drawSpotlight(next = false) {
   $("idle-cover").ariaLabel = title;
   $("idle-cover").onclick = open;
   $("idle-image").src = job ? media(job, "frame") : sample.dataset.src;
-  $("idle-cover").classList.toggle("sample", !job);
+  // 横屏的框跟着作品比例走，画面铺满；方形和竖屏保留全貌，两侧用同一张图虚化垫底
+  const ratio = job ? job.width / job.height : 16 / 9, tall = ratio < 1.2;
+  $("idle-cover").classList.toggle("tall", tall);
+  $("idle-cover").style.setProperty("--ratio", tall ? 16 / 9 : ratio);
+  $("idle-cover").style.backgroundImage = tall ? `url("${media(job, "frame")}")` : "";
   $("idle-duration").textContent = !job ? "示例图片" : validDuration(job.actual_seconds) ?
     clipTime(job.actual_seconds) : `设定 ${job.seconds} 秒`;
   $("idle-meta").textContent = job ? [job.out_label || job.resolution || job.tier_label, madeAt(job)].filter(Boolean).join("  ·  ") :
