@@ -32,6 +32,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 import channels
 import personal
 import providers
+import suppliers
 import usage
 from shared_models import Shared
 import screenplay
@@ -913,7 +914,7 @@ class Studio:
 
     def require_personal(self, user):
         if not self.can_personal(user):
-            raise Fail(403, "管理员已关闭个人接口，请使用已授权的显卡或共享接口。")
+            raise Fail(403, "管理员已关闭个人接口，请使用已授权的共享接口。")
 
     def content_model(self, user, ident):
         user = self.latest_user(user)
@@ -925,7 +926,10 @@ class Studio:
         return providers.resolve(self.personal.read(user), ident)
 
     def model_view(self, user, editor=False):
-        return self.shared_models.view(user, self.personal.read(user), self.can_personal(user), editor)
+        settings = self.personal.read(user)
+        if editor and self.can_personal(user):
+            settings = suppliers.workspace(settings)
+        return self.shared_models.view(user, settings, self.can_personal(user), editor)
 
     def invoke(self, user, row, operation, execute, attempt=None, key=None):
         def authorize():
@@ -1209,7 +1213,10 @@ class Studio:
             if allow_personal:
                 available.extend(providers.video_options(prefs))
             if allow_personal and prefs.get("channel"):
-                available.append(personal.public(prefs["channel"]))
+                legacy = personal.public(prefs["channel"])
+                legacy["name"] = suppliers.display_name(prefs, prefs["channel"],
+                                                       prefs["channel"].get("name") or legacy["model"])
+                available.append(legacy)
             if not allow_gpu:
                 ready = bool(available)
                 reason = None if ready else ("还没有可用的视频接口。" if allow_personal else
@@ -1707,11 +1714,7 @@ def create_app(settings, backend=None, on_idle=None):
             number = request.query_params.get("page", "")
             return web_page(name, live_state(request, user, page=int(number) if re.fullmatch(r"[1-9][0-9]{0,7}", number) else 1))
         if name == "my-config.html":
-            live = live_state(request, user, summary=True)
-            if live["access"]["personal"]:
-                live["editor"] = personal_config(user)
-                live["models"] = studio.model_view(user, editor=True)
-            return web_page(name, live)
+            return web_page(name, config_state(request, user))
         live = live_state(request, user)
         with boards.lock:
             listing = boards.listing(user)
@@ -1847,7 +1850,7 @@ def create_app(settings, backend=None, on_idle=None):
             friends.change(target, fields)
             if clearing and target.name in studio.personal.rows:
                 try:
-                    studio.personal.update(target, channel=None, default=None, bindings={}, credentials={},
+                    studio.personal.update(target, channel=None, default=None, bindings={}, credentials={}, suppliers={},
                                            defaults={}, video_choice_required=False)
                 except OSError as exc:
                     log.error("账号 %s 旧个人配置清理失败：%s", target.id, exc)
@@ -1922,6 +1925,30 @@ def create_app(settings, backend=None, on_idle=None):
         studio.require_personal(user)
         return studio.personal.read(user)
 
+    @app.get("/api/my-config/state")
+    def config_state(request: Request, user=Depends(current)):
+        with studio.cond:
+            user = studio.latest_user(user)
+            live = live_state(request, user, summary=True)
+            live["models"] = studio.model_view(user, editor=True)
+            return live
+
+    @app.post("/api/my-config/suppliers/{action}")
+    async def change_supplier(action: str, request: Request, user=Depends(writer)):
+        if action not in ("save", "delete"):
+            raise Fail(400, "不支持的供应商操作。")
+        body = await read_body(request, 8192)
+        with studio.cond:
+            settings = suppliers.workspace(model_settings(user))
+            ident, changes = suppliers.update(settings, body, action == "delete")
+            if any(j.owner == user.name and j.status in ("running", "queued")
+                   and j.channel in settings["bindings"]
+                   and changes["bindings"].get(j.channel) != settings["bindings"][j.channel]
+                   for j in studio.jobs.values()):
+                raise Fail(409, "此供应商有视频正在生成，请稍后修改连接。")
+            suppliers.persist(studio.personal, user, settings, changes)
+        return {"id": ident}
+
     @app.get("/api/my-config/connections")
     def connections(user=Depends(current)):
         with studio.cond:
@@ -1935,7 +1962,7 @@ def create_app(settings, backend=None, on_idle=None):
     async def catalog(request: Request, user=Depends(writer)):
         body = await read_body(request, 8192)
         with studio.cond:
-            row = providers.prepare(model_settings(user), body, discovery=True)
+            row = providers.prepare(suppliers.workspace(model_settings(user)), body, discovery=True)
         found = await run_in_threadpool(providers.catalog, row, studio.personal_http)
         return {"models": list(found)[:2000]}
 
@@ -1953,7 +1980,9 @@ def create_app(settings, backend=None, on_idle=None):
                 defaults[row["category"]] = row["id"]
                 studio.personal.update(user, defaults=defaults)
                 return {"ok": True}
-            settings = model_settings(user)
+            original = model_settings(user)
+            managed = "supplier_id" in body or body.get("id") == "personal"
+            settings = suppliers.workspace(original) if managed else original
             if action == "save":
                 row = providers.prepare(settings, body)
             else:
@@ -1963,13 +1992,16 @@ def create_app(settings, backend=None, on_idle=None):
         if action == "save" and row["category"] == "video":
             await run_in_threadpool(providers.video_capabilities, row, studio.personal_http)
         with studio.cond:
-            if model_settings(user) != settings:
+            if model_settings(user) != original:
                 raise Fail(409, "配置已变更，请刷新页面。")
             if action != "default" and any(j.owner == user.name and j.channel == row["id"]
                     and j.status in ("queued", "running") for j in studio.jobs.values()):
                 raise Fail(409, "该模型有进行中的视频，请先切换默认模型，等任务结束后再编辑或删除。")
             changes = providers.change(settings, row, action)
-            studio.personal.update(user, **changes)
+            if managed:
+                suppliers.persist(studio.personal, user, settings, changes)
+            else:
+                studio.personal.update(user, **changes)
         return {"ok": True}
 
     def generate_content(user, body, plan=None, meter_key=None):

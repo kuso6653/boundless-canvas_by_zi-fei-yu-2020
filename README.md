@@ -89,9 +89,9 @@ http://127.0.0.1:18117
 
 ### 视频创作
 
-上传图片或从图片作品中选一张首帧，写下动作、运镜和声音要求，选择时长与视频模型。生成完成后会清空提示词，并打开暂停的预览。打开作品即可下载、修改提示词或再做一个版本。
+上传图片或从图片作品中选一张首帧，写下动作、运镜和声音要求，选择时长与视频模型。生成完成后会清空提示词，并打开暂停的预览。空闲时，「作品回顾」会展示当前页可播放的作品，可以换一个预览，也可以点「改一改」复用首帧和提示词。没有可播放作品时会展示可直接套用的示例。
 
-![视频创作页，左侧以海边电车为首帧，右侧显示六条视频和底部分页](docs/screenshots/create.png)
+![视频创作页，左侧以海边电车为首帧，右侧显示作品回顾、六条视频和底部分页](docs/screenshots/create.png)
 
 <details>
 <summary>查看手机端作品列表</summary>
@@ -166,7 +166,11 @@ http://127.0.0.1:18117
 
 使用演示中的服务时，可先[注册 FastAI](https://www.fastaitoken.com/register?aff=R77459FR9JU6&utm=video)，再在「我的配置」中填写站点地址 `https://www.fastaitoken.com` 和自己的 API 密钥。
 
-在「我的配置」中选择用途，填写公网 HTTPS 地址和密钥，再选择协议、填写模型 ID。一个账号可保存多个模型，三类用途可以分别切换。中转平台的同名模型可能使用不同接口，读取目录只能确认能获取列表。
+1. 在「我的配置」点「添加供应商」，在弹窗填写名称、公网 HTTPS 地址和密钥。一个供应商下的模型共用这份连接信息。
+2. 保存后在「添加模型」弹窗选择用途和协议，再点「读取模型」或填写模型 ID。以后可以点供应商旁的「＋ 模型」继续添加。MiniMax 和 Grok 都在「视频」中配置。
+3. 在「默认模型」为文字、图片和视频分别选择供应商和模型，切换后自动保存。已提交的任务继续使用原配置。
+
+部分中转的目录没有列出全部可用模型。例如，使用 Magpie 的 Grok Imagine Video 1.5 时，选择「视频任务 · /v1/videos JSON」，在「常用 ID」点 `grok-imagine-video-1.5`。常用 ID 仅供选填，具体权限以供应商为准。
 
 - **文字**支持 Chat Completions、Responses、Anthropic Messages 和 Gemini 原生协议。需要看图时，请确认模型具备视觉能力并勾选。
 - **图片**支持 Images 文生图、单图或多图编辑，以及 Gemini 原生生图。Gemini 使用 `/v1beta/models/{模型ID}:generateContent`，最多可传四张参考图。局部重绘、扩图和去背景需选择支持对应能力的 Images 编辑接口。
@@ -182,12 +186,13 @@ http://127.0.0.1:18117
 
 JSON 视频任务通过 `POST /v1/videos` 发送 `input_reference` 和 `content` 中的首帧，按 `GET /v1/videos/{任务号}` 查询进度，完成后优先下载返回的视频链接。仅返回完成状态时，从 `/v1/videos/{任务号}/content` 下载。若服务商要求先上传素材再调用 `/v1/videos/generations`，请选择视频网关。Grok 和 Seedance 的原生协议使用各自的任务路径，服务商未列出接入点时可手填 ID。
 
-![电脑端我的配置，左侧分别选择文字、图片和视频模型，右侧添加个人模型](docs/screenshots/my-config.png)
+![电脑端我的配置，左侧选择默认模型，右侧按供应商管理文字、图片和视频模型](docs/screenshots/my-config.png)
 
-**手机端配置**　默认模型和接口表单上下排列。更换网关地址时要重新填写密钥。个人接口有任务运行时，需等任务结束后再修改或删除。
+**手机端配置**　默认模型和供应商列表上下排列。更换地址时要重新填写密钥。供应商有视频正在生成时，需等任务结束再更换连接。
 
 <p align="center">
-  <img src="docs/screenshots/my-config-mobile.png" width="300" alt="手机端我的配置，默认模型下方可添加视频接口和模型">
+  <img src="docs/screenshots/my-config-mobile.png" width="300" alt="手机端我的配置，默认模型下方是供应商列表">
+  <img src="docs/screenshots/add-model-mobile.png" width="300" alt="添加模型弹窗，可选择常用 ID 或读取供应商目录">
 </p>
 
 ### 管理员关闭自配后
@@ -301,7 +306,7 @@ Content-Type: application/json
 
 ## 开发与发布
 
-- [服务端](src/) 的入口为 `gateway.py`，本地预览用 `dev_server.py`。文字和图片协议在 `providers.py`，视频协议在 `channels.py` 和 `video_protocols.py`。画布、分镜和批次分别在 `boards.py`、`board_shots.py` 和 `shot_batches.py`。
+- [服务端](src/) 的入口为 `gateway.py`，本地预览用 `dev_server.py`。个人供应商管理在 `suppliers.py`，文字和图片协议在 `providers.py`，视频协议在 `channels.py` 和 `video_protocols.py`。画布、分镜和批次分别在 `boards.py`、`board_shots.py` 和 `shot_batches.py`。
 - [前端页面](src/web/) 的样式和脚本分别位于 `static/css/` 和 `static/js/`。修改文案后可用 [字体脚本](scripts/build_font.py) 更新字形，详见 [字体授权](src/web/static/font/OFL.txt)。
 - [测试](tests/) 在仓库根目录运行 `python -m pytest tests -q`，依赖安装见 [部署指南](deploy/README.md)。[演示录像](docs/demo/) 和 [页面截图](docs/screenshots/) 存在 `docs/`。
 - `work/` 保存本机配置和验证数据，默认预览实例在 `work/local/`，可用 `H3_DEV_HOME` 指定独立实例。该目录不进入 Git 和 Docker 镜像。

@@ -381,6 +381,38 @@ function sync(box, jobs, make) {
   if (had && !box.contains(document.activeElement)) box.querySelector(`[data-id="${CSS.escape(had)}"] button`)?.focus({ preventScroll: true });
 }
 
+// 空闲时只回顾本页可播放的作品。轮询保留手动选择，翻页或新增作品时重新选取。
+let highlightKey = "", highlightIndex = 0;
+function drawSpotlight(next = false) {
+  const area = $("idle-preview");
+  area.hidden = !$("live").hidden;
+  if (area.hidden) return;
+  const playable = works().filter((j) => j.status === "done" && j.video);
+  const samples = $("examples").querySelectorAll("[data-src]");
+  const count = playable.length || samples.length;
+  const key = JSON.stringify(playable.map((j) => [j.id, j.actual_seconds]));
+  if (key !== highlightKey) highlightIndex = 0;
+  else if (next) highlightIndex = (highlightIndex + 1) % count;
+  else return;
+  highlightKey = key;
+  $("idle-next").hidden = count < 2;
+  const job = playable[highlightIndex], sample = samples[highlightIndex];
+  const open = job ? () => look(job.id, true) : () => sample.click();
+  const title = job ? "预览作品" : "使用示例";
+  $("idle-title").textContent = job ? "作品回顾" : "灵感示例";
+  $("idle-cover").ariaLabel = title;
+  $("idle-cover").onclick = open;
+  $("idle-image").src = job ? media(job, "frame") : sample.dataset.src;
+  $("idle-duration").textContent = !job ? "示例图片" : validDuration(job.actual_seconds) ?
+    clipTime(job.actual_seconds) : `设定 ${job.seconds} 秒`;
+  $("idle-meta").textContent = job ? [job.out_label || job.resolution || job.tier_label, madeAt(job)].filter(Boolean).join("  ·  ") :
+    sample.querySelector("img").alt;
+  $("idle-words").textContent = job ? job.prompt : sample.nextElementSibling.textContent;
+  $("idle-actions").replaceChildren(button(title, open, { name: job ? "film" : "image" }));
+  if (job) $("idle-actions").append(button("改一改", () => revise(job), { name: "edit" }));
+}
+$("idle-next").onclick = () => drawSpotlight(true);
+
 // ---------- 正在做和排队 ----------
 
 const stalled = (job) => misses > 1 || (!job.channel && !state.online && !job.hold);     // 接口任务不管显卡在不在
@@ -751,13 +783,15 @@ function render(wait = false) {
   drawEstimate();
   drawCrop();
   drawLive();
+  drawSpotlight();
   drawWall();
   drawView(wait);
   const all = works(), empty = !state.jobs.length;
   $("works").hidden = !all.length;
   $("guide").hidden = state.gallery.total > 3;
   $("hello").hidden = !empty;
-  $("more").hidden = empty;
+  const showExamples = !empty && (!$("live").hidden || all.some((j) => j.status === "done" && j.video));
+  $("more").hidden = $("examples").hidden = !showExamples;
   if (wanted) follow();
   showCompleted();
   doing = new Set(state.jobs.filter(active).map((j) => j.id));

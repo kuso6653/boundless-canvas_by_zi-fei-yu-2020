@@ -240,7 +240,7 @@ function billNote(ratio) {
   const size = pickedSize();
   const rate = size && c?.prices ? c.prices[size] : null;
   const cost = c?.price ? "预估 " + c.currency + " " + +(Number(c.price)*secs).toFixed(6) : rate != null ? `内置参考价 $${(rate * secs).toFixed(2)}` : "";
-  const parts = [c?.name, c?.model !== c?.name && c?.model, personalEngine(c?.id) ? "个人账户付费" : "共享接口", outputLook(ratio), cost, "直接提交，不排队"].filter(Boolean);
+  const parts = [c?.name, c?.model !== c?.name && !c?.name?.endsWith(" · " + c?.model) && c?.model, personalEngine(c?.id) ? "个人账户付费" : "共享接口", outputLook(ratio), cost, "直接提交，不排队"].filter(Boolean);
   return parts.join("，");
 }
 
@@ -291,7 +291,7 @@ function engineOptions(onPick) {
   return options.map((c) => {
     const radio = el("input", { type: "radio", name: "engine", value: c.id, checked: c.id === engine });
     radio.addEventListener("change", () => { engine = c.id; enginePicked = true; onPick(); });
-    return el("label", { className: "tier" }, radio, el("strong", { textContent: c.name }));
+    return el("label", { className: "tier", title: c.name }, radio, el("strong", { textContent: c.name }));
   });
 }
 

@@ -90,6 +90,21 @@
       <p class="turns" id="turns" hidden></p>
     </section>
 
+    <section id="idle-preview" aria-labelledby="idle-title" hidden>
+      <header class="head">
+        <h2 id="idle-title">作品回顾</h2>
+        <button type="button" id="idle-next">换一个 <svg class="icon" aria-hidden="true"><use href="/static/icons.svg#right"/></svg></button>
+      </header>
+      <div class="spotlight">
+        <button type="button" id="idle-cover"><img id="idle-image" alt=""><span id="idle-duration"></span></button>
+        <div class="idle-info">
+          <p id="idle-meta"></p>
+          <p id="idle-words"></p>
+          <div id="idle-actions"></div>
+        </div>
+      </div>
+    </section>
+
     <section class="works" id="works" aria-labelledby="works-title" hidden>
       <header class="head" id="works-head">
         <h2 id="works-title">作品</h2>

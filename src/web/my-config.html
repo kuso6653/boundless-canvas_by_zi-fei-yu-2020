@@ -24,24 +24,23 @@
 
 <main class="config-page">
   <header class="intro">
-    <div><h1>我的配置</h1><p>文字、图片和视频可以分别选用不同的服务商。</p></div>
-    <a class="back" href="/usage">我的用量与费用</a>
-    <a class="back" href="/">去创作 <svg class="icon" aria-hidden="true"><use href="/static/icons.svg#right"/></svg></a>
+    <h1>我的配置</h1>
+    <a href="/usage">用量与费用</a>
+    <a href="/">去创作 <svg class="icon" aria-hidden="true"><use href="/static/icons.svg#right"/></svg></a>
   </header>
-  <p id="problem" role="alert" hidden></p>
+  <p id="problem" class="notice" role="alert" hidden></p>
   <div class="columns">
     <section class="routes" aria-labelledby="route-title">
       <header class="preview">
-        <div><h2 id="route-title">默认模型</h2><strong id="chosen">正在读取…</strong></div>
+        <h2 id="route-title">默认模型</h2>
+        <span id="chosen">正在读取…</span>
         <div class="film" aria-hidden="true"><i></i><i></i><i></i></div>
       </header>
-      <div id="model-picks" hidden></div>
-      <details id="library" hidden><summary id="library-title">管理已保存的模型</summary><div id="library-list"></div></details>
-      <div id="resource-list"></div>
-      <p id="notice" role="status"></p>
+      <div id="model-picks"></div>
+      <p id="notice" role="status">切换后自动保存，下次创作时生效。</p>
     </section>
-    <section class="personal" aria-labelledby="personal-title" hidden>
-      <a class="fastai-banner" href="https://www.fastaitoken.com/register?aff=R77459FR9JU6&amp;utm=video"
+    <div class="directory">
+      <a class="fastai-banner" id="banner" hidden href="https://www.fastaitoken.com/register?aff=R77459FR9JU6&amp;utm=video"
          target="_blank" rel="noopener noreferrer">
         <picture>
           <source media="(max-width: 480px)" srcset="/static/fastai-mobile.webp" width="1044" height="468">
@@ -49,91 +48,85 @@
                alt="前往 FastAI 注册（新标签页）。使用谷歌账号注册，赠送 1 元。MiniMax H3 每秒 0.08 元。">
         </picture>
       </a>
-      <header><h2 id="personal-title">添加模型</h2><button id="new-model" type="button">＋ 新增</button></header>
-      <form id="connection">
-        <fieldset id="model-fields">
-          <div class="pair">
-            <div class="field"><label for="category">用途</label>
-              <select id="category"><option value="text">文字</option><option value="image">图片</option><option value="video">视频</option></select>
-            </div>
-            <div class="field"><label for="protocol">接口协议</label><select id="protocol"></select></div>
-          </div>
-          <div class="field"><label for="nickname">显示名称</label><input id="nickname" maxlength="40" required placeholder="例如 工作室 · 分镜助手"></div>
-          <div class="field" id="reuse-field" hidden><label for="reuse">使用已有连接</label><select id="reuse"></select></div>
-          <div class="field"><label for="endpoint">接口地址</label>
-            <input id="endpoint" type="url" required maxlength="300" placeholder="粘贴服务商提供的接口地址" autocomplete="off" spellcheck="false">
-            <small id="address-note"></small>
-          </div>
-          <div class="field"><label for="secret">API 密钥</label>
-            <input id="secret" type="password" minlength="8" maxlength="500" autocomplete="new-password" placeholder="粘贴服务商提供的密钥">
-            <small id="secret-note">加密保存，仅本人可用。</small>
-          </div>
-          <details><summary>鉴权方式 <span id="scheme-name"></span></summary>
-            <select id="scheme" aria-label="接口鉴权方式"><option value="bearer">Bearer</option><option value="x-api-key">X-API-Key</option><option value="x-goog-api-key">X-Goog-Api-Key</option></select>
-          </details>
-          <div class="field">
-            <div class="model-line"><label for="model-id">模型 ID</label><button type="button" id="catalog">读取模型</button></div>
-            <input id="model-id" required maxlength="180" placeholder="从目录选择或手动填写" list="remote-models" autocomplete="off" spellcheck="false">
-            <datalist id="remote-models"></datalist>
-            <small id="catalog-note" role="status"></small>
-          </div>
-          <div class="model-line"><div class="field"><label for="unit-price" id="price-title">预估单价</label>
-            <input inputmode="decimal" id="unit-price" maxlength="15" placeholder="留空为未知"></div>
-            <div class="field"><label for="currency">币种</label><select id="currency"><option>CNY</option><option>USD</option></select></div></div>
-          <fieldset class="field" id="text-tools" hidden>
-            <legend>看图能力</legend>
-            <label><input type="checkbox" value="vision">支持图片理解和反推提示词</label>
-            <small>请按服务商文档开启。仅在你主动选择看图时发送图片。</small>
-          </fieldset>
-          <fieldset class="field" id="image-tools" hidden>
-            <legend>图片编辑能力</legend>
-            <small>按服务商文档勾选。需要支持 Images Edits 的标准输出尺寸。</small>
-            <label><input type="checkbox" value="inpaint">局部重绘 · 透明蒙版</label>
-            <label><input type="checkbox" value="outpaint">扩图 · 透明蒙版</label>
-            <label><input type="checkbox" value="cutout">自动去背景 · 透明 PNG</label>
-          </fieldset>
-          <p id="model-error" role="alert" hidden></p>
-          <footer><button type="button" class="quiet danger" id="remove-model" hidden>删除模型</button>
-            <button type="submit" class="main" id="save-model">保存并设为默认</button></footer>
-        </fieldset>
-      </form>
-      <details id="legacy" hidden><summary>管理原有 MiniMax 视频接口</summary>
-      <header><h2>我的视频接口</h2><span id="saved">仅本人可用</span></header>
-      <p>使用兼容的视频网关，费用从你的服务商账户扣除。</p>
-      <form id="config-form">
-        <fieldset id="fields" disabled>
-          <div class="field">
-            <label for="url">接口地址</label>
-            <input id="url" name="base_url" type="url" required maxlength="300" placeholder="粘贴服务商提供的接口地址" autocomplete="off" spellcheck="false">
-          </div>
-          <div class="field">
-            <label for="key">API 密钥</label>
-            <div class="key-wrap">
-              <input id="key" name="api_key" type="password" minlength="8" maxlength="500" placeholder="粘贴服务商提供的密钥" autocomplete="new-password" spellcheck="false">
-              <button type="button" id="reveal">显示</button>
-            </div>
-            <small id="key-note">密钥加密保存在服务器，保存后只显示末尾四位。</small>
-          </div>
-          <div class="field">
-            <div class="model-line"><label for="model">MiniMax 模型</label><button type="button" id="read-models">从网关读取</button></div>
-            <select name="model" id="model" required></select>
-            <small id="model-note" role="status"></small>
-          </div>
-          <details id="advanced"><summary>鉴权方式 <span id="auth-label">Bearer</span></summary>
-            <select name="auth" aria-label="密钥发送方式"><option value="bearer">Authorization: Bearer</option><option value="x-api-key">X-API-Key</option></select>
-          </details>
-          <p id="check-result" role="status" hidden></p>
-          <footer>
-            <button type="button" class="quiet danger" id="delete-config" hidden>删除配置</button>
-            <button type="button" class="calm" id="test-config">测试连接</button>
-            <button type="submit" class="main" id="save-config">保存并设为默认</button>
-          </footer>
-        </fieldset>
-      </form>
-      </details>
-    </section>
+      <section class="suppliers" aria-labelledby="directory-title">
+        <header class="section-bar">
+          <h2 id="directory-title">供应商</h2>
+          <button type="button" class="main" id="new-supplier" hidden>＋ 添加供应商</button>
+        </header>
+        <div id="supplier-list"></div>
+        <p id="access-note"></p>
+      </section>
+    </div>
   </div>
-  <aside hidden><strong>视频接口直接提交</strong><p>视频接口任务不排队，本站不限制同时生成的条数。每日额度和服务商的限制仍适用。</p></aside>
 </main>
+
+<dialog id="supplier-dialog" aria-labelledby="supplier-title">
+  <form id="supplier-form">
+    <header class="section-bar"><h2 id="supplier-title">添加供应商</h2>
+      <button type="button" class="close" aria-label="关闭"><svg class="icon"><use href="/static/icons.svg#x"/></svg></button>
+    </header>
+    <fieldset id="supplier-fields" class="content">
+      <div class="field"><label for="supplier-name">供应商名称</label>
+        <input id="supplier-name" maxlength="40" placeholder="例如 工作室账号" required autocomplete="off"></div>
+      <div class="field"><label for="endpoint">接口地址</label>
+        <input id="endpoint" type="url" required maxlength="300" placeholder="粘贴服务商提供的接口地址" autocomplete="off" spellcheck="false">
+        <small>填写公网 HTTPS 地址，可包含 /v1。</small></div>
+      <div class="field"><label for="secret">API 密钥</label>
+        <input id="secret" type="password" minlength="8" maxlength="500" autocomplete="new-password" placeholder="粘贴服务商提供的密钥">
+        <small id="secret-note">密钥加密保存，同一供应商的模型共用这把密钥。</small></div>
+      <p id="supplier-error" class="problem" role="alert" hidden></p>
+    </fieldset>
+    <footer><button type="button" class="quiet danger" id="remove-supplier" hidden>删除供应商</button>
+      <button type="button" class="quiet close">取消</button><button type="submit" class="main" id="save-supplier">保存并添加模型</button></footer>
+  </form>
+</dialog>
+
+<dialog id="model-dialog" aria-labelledby="model-title">
+  <form id="connection">
+    <header class="section-bar"><h2 id="model-title">添加模型</h2>
+      <button type="button" class="close" aria-label="关闭"><svg class="icon"><use href="/static/icons.svg#x"/></svg></button></header>
+    <fieldset id="model-fields" class="content">
+      <div class="pair">
+        <div class="field"><label for="supplier">供应商</label><select required id="supplier"></select></div>
+        <div class="field"><label for="category">用途</label>
+          <select id="category"><option value="text">文字</option><option value="image">图片</option><option value="video">视频</option></select>
+        </div>
+      </div>
+      <div class="field"><label for="protocol">接口协议</label><select id="protocol"></select>
+        <small id="address-note"></small></div>
+      <div class="field">
+        <div class="model-line"><label for="model-id">模型 ID</label><button type="button" id="catalog">读取模型</button></div>
+        <input id="model-id" required maxlength="180" placeholder="选择下方模型或填写完整 ID" autocomplete="off" spellcheck="false">
+        <div id="suggestions" aria-label="常用模型"></div>
+        <small id="catalog-note" role="status"></small>
+        <div id="catalog-list" hidden></div>
+      </div>
+      <div class="field"><label for="nickname">显示名称 <small>选填</small></label>
+        <input id="nickname" maxlength="40" placeholder="默认使用模型 ID" autocomplete="off"></div>
+      <fieldset class="field" id="text-tools" hidden>
+        <legend>看图能力</legend>
+        <label><input type="checkbox" value="vision">支持图片理解和反推提示词</label>
+        <small>请按服务商文档开启。仅在你主动选择看图时发送图片。</small>
+      </fieldset>
+      <fieldset class="field" id="image-tools" hidden>
+        <legend>图片编辑能力</legend>
+        <small>按服务商文档勾选。需要支持 Images Edits 的标准输出尺寸。</small>
+        <label><input type="checkbox" value="inpaint">局部重绘 · 透明蒙版</label>
+        <label><input type="checkbox" value="outpaint">扩图 · 透明蒙版</label>
+        <label><input type="checkbox" value="cutout">自动去背景 · 透明 PNG</label>
+      </fieldset>
+      <details class="advanced"><summary>鉴权与费用 <span id="scheme-name"></span></summary>
+        <div class="field"><label for="scheme">鉴权方式</label>
+          <select id="scheme"><option value="bearer">Bearer</option><option value="x-api-key">X-API-Key</option><option value="x-goog-api-key">X-Goog-Api-Key</option></select></div>
+        <div class="pair"><div class="field"><label for="unit-price" id="price-title">预估单价</label>
+          <input inputmode="decimal" id="unit-price" maxlength="15" placeholder="留空为未知"></div>
+          <div class="field"><label for="currency">币种</label><select id="currency"><option>CNY</option><option>USD</option></select></div></div>
+      </details>
+      <p id="model-error" class="problem" role="alert" hidden></p>
+    </fieldset>
+    <footer><button type="button" class="quiet danger" id="remove-model" hidden>删除模型</button>
+      <button type="button" class="quiet close">取消</button><button type="submit" class="main" id="save-model">保存并设为默认</button></footer>
+  </form>
+</dialog>
 </body>
 </html>

@@ -183,7 +183,8 @@ class Settings:
             if item.get("default") is not None:
                 item.pop("video_choice_required", None)
             rows = {**self.rows, user.name: item}
-            if (not item.get("channel") and not item.get("bindings") and not item.get("defaults") and item.get("default") is None
+            if (not item.get("channel") and not item.get("bindings") and not item.get("suppliers")
+                    and not item.get("defaults") and item.get("default") is None
                     and not item.get("video_choice_required")):
                 rows.pop(user.name)
             encrypted = self.cipher.encrypt(json.dumps(rows).encode()).decode()
@@ -205,6 +206,12 @@ class Settings:
 
 
 def public(row):
+    if row.get("protocol"):
+        return {"id": row["id"], "name": row["name"], "kind": row["kind"], "model": row["model"],
+                "tiers": channels.offers(row), "prices": {}, "resolutions": row["resolutions"],
+                "ratios": row["ratios"], "min_s": row["min_s"], "max_s": row["max_s"],
+                "typical_s": row.get("typical_s", 180), "revision": row["revision"],
+                "max_refs": row.get("max_refs"), "price": row.get("price", ""), "currency": row.get("currency", "CNY")}
     return {"id": "personal", "name": "我的接口", "kind": "gateway", "model": row["model"],
             "tiers": channels.offers(row), "prices": channels.prices_for(row["model"]),
             "resolutions": row["resolutions"], "ratios": row["ratios"], "min_s": row["min_s"], "max_s": row["max_s"],
@@ -215,4 +222,4 @@ def editor(row):
     if not row:
         return {"configured": False}
     return {"configured": True, "base_url": row["base_url"], "auth": row["auth"], "model": row["model"],
-            "api_key": channels.masked(row["api_key"]), "checked": row["checked"]}
+            "api_key": channels.masked(row["api_key"]), "checked": row.get("checked")}

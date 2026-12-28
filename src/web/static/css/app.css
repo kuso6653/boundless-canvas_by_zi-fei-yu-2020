@@ -67,7 +67,7 @@ html:has(.view[open]) { overflow: hidden; scrollbar-gutter: auto; }
 .make .tiers.engines { grid-template-columns: repeat(auto-fit, minmax(7rem, 1fr)); gap: 6px; min-height: 0; }
 /* 用哪边生成：一行小按钮，多了这一行时放图区让出高度，不让整栏滚动 */
 .make .engines .tier { padding: 5px 12px; }
-.make .engines .tier strong { max-width: 100%; overflow: hidden; font-size: var(--t-s); text-overflow: ellipsis; }
+.make .engines .tier strong { max-width: 100%; overflow: hidden; font-size: var(--t-s); white-space: normal; overflow-wrap: anywhere; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; }
 .make:has(.by:not([hidden])) { gap: 10px; }
 .make:has(.by:not([hidden])) > .photo { min-height: 124px; }
 .make:has(.by:not([hidden])) .put .icon { width: 30px; height: 30px; margin-bottom: 2px; }
@@ -97,6 +97,34 @@ html:has(.view[open]) { overflow: hidden; scrollbar-gutter: auto; }
 .pager button:disabled { opacity: .42; box-shadow: none; }
 .pager span { min-width: 4em; text-align: center; }
 .works[aria-busy="true"] .pager span { color: var(--light-deep); }
+
+#idle-preview { margin-bottom: 32px; }
+#idle-preview .head { align-items: center; justify-content: space-between; }
+#idle-next { display: inline-flex; align-items: center; gap: 3px; color: var(--ring); font-size: var(--t-s); min-height: 32px; }
+#idle-next:hover { text-decoration: underline; }
+.spotlight { display: grid; grid-template-columns: 40% minmax(0,1fr); gap: clamp(18px,3cqw,40px); padding: 18px; border-radius: var(--r-l); background: var(--pine); color: var(--on-pine); box-shadow: var(--shade-s); }
+#idle-cover { position: relative; overflow: hidden; background: var(--pine-deep); border-radius: var(--r-m); min-height: clamp(168px,21cqw,245px); }
+#idle-image { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: contain; }
+#idle-duration { position: absolute; bottom: 10px; right: 10px; padding: 3px 8px; background: var(--veil); border-radius: 6px; color: var(--on-scrim); font-size: var(--t-xs); }
+.idle-info { display: flex; flex-direction: column; justify-content: center; gap: 16px; padding: 10px 14px 10px 0; overflow-wrap: anywhere; }
+#idle-meta { color: var(--on-pine-soft); font-size: var(--t-s); }
+#idle-words { font-size: clamp(16px,1.8cqw,22px); line-height: 1.6; display: -webkit-box; -webkit-line-clamp: 3; -webkit-box-orient: vertical; overflow: hidden; }
+#idle-actions { display: flex; flex-wrap: wrap; gap: 10px; padding-top: 20px; background: repeating-linear-gradient(90deg, var(--lift-more) 0 1px, transparent 1px 8px) left top / 100% 7px no-repeat; }
+#idle-actions .calm { display: inline-flex; align-items: center; justify-content: center; gap: 6px; min-height: 40px; padding: 0 14px; color: var(--on-pine); background: var(--lift); border-radius: var(--r-s); font-size: var(--t-s); }
+#idle-actions .calm:first-child { background: var(--butter); color: var(--on-butter); }
+#idle-actions .calm:hover, #idle-cover:hover { filter: brightness(1.12); }
+@container (max-width: 620px) {
+  #idle-preview { margin-bottom: 24px; }
+  .spotlight { grid-template-columns: 36% minmax(0,1fr); padding: 12px; gap: 12px; }
+  #idle-cover { min-height: 96px; }
+  #idle-duration { bottom: 4px; right: 4px; font-size: 11px; }
+  .idle-info { gap: 8px; padding: 0; }
+  #idle-meta { font-size: 12px; text-overflow: ellipsis; overflow: hidden; white-space: nowrap; }
+  #idle-words { -webkit-line-clamp: 2; font-size: 14px; }
+  #idle-actions { padding: 0; background: none; gap: 6px; }
+  #idle-actions .calm { min-height: 36px; padding: 0 9px; font-size: 13px; }
+  #idle-actions .icon { display: none; }
+}
 
 /* ---------- 正在做的那条 ---------- */
 

@@ -6,6 +6,7 @@ from urllib.parse import quote
 
 import channels
 import personal
+import suppliers
 import video_protocols as video
 from usage import price
 from basics import Fail
@@ -30,11 +31,22 @@ def view(settings, editor=False):
         if editor:
             key = settings["credentials"][row["credential"]]
             item.update(base_url=row["base_url"], auth=row["auth"], masked=channels.masked(key))
+            if "suppliers" in settings:
+                item["supplier"] = row["credential"]
+        else:
+            item["name"] = suppliers.display_name(settings, row, item["name"])
         rows.append(item)
     defaults = dict(settings.get("defaults", {}))
     if editor:
         defaults["video"] = settings.get("default")
-    return {"models": rows, "defaults": defaults}
+    result = {"models": rows, "defaults": defaults}
+    if editor and "suppliers" in settings:
+        result["suppliers"] = [
+            {**{k: s[k] for k in ("id", "name", "base_url", "revision")},
+             "masked": channels.masked(settings["credentials"][s["id"]])}
+            for s in settings["suppliers"].values()
+        ]
+    return result
 
 
 def resolve(settings, ident):
@@ -47,8 +59,7 @@ def resolve(settings, ident):
 def video_options(settings):
     for row in settings.get("bindings", {}).values():
         if row["category"] == "video":
-            yield {**personal.public(row), "id": row["id"], "kind": row["kind"],
-                   "max_refs": row.get("max_refs"), "name": row["name"], "prices": {}, "price": row.get("price",""), "currency": row.get("currency","CNY")}
+            yield {**personal.public(row), "name": suppliers.display_name(settings, row, row["name"])}
 
 
 def prepare(settings, body, discovery=False):
@@ -62,9 +73,10 @@ def prepare(settings, body, discovery=False):
         raise Fail(409, "配置已变更，请刷新页面。")
     if old and category != old["category"]:
         raise Fail(400, "更换用途请添加新模型。")
+    body = suppliers.model_input(settings, body)
     url = personal.clean_url(body.get("base_url"))
     if protocol == "fastai-video":
-        if url not in ("https://www.fastaitoken.com", "https://fastaitoken.com", channels.FAST_VIDEO):
+        if url not in suppliers.FAST_URLS:
             raise Fail(400, "请选择通用网关协议，或填写 FastAI 视频地址。")
         url = channels.FAST_VIDEO
     auth = body.get("auth") or "bearer"
@@ -73,7 +85,10 @@ def prepare(settings, body, discovery=False):
     if auth == "x-goog-api-key" and protocol != "gemini":
         raise Fail(400, "请选择 Gemini 协议。")
     key = channels.clean_key(body.get("api_key"), False)
-    if key:
+    if body.get("supplier_id"):
+        credential = body["supplier_id"]
+        key = settings["credentials"][credential]
+    elif key:
         if not key.isascii() or not key.isprintable():
             raise Fail(400, "密钥格式不正确。")
         credential = uuid.uuid4().hex
@@ -99,14 +114,23 @@ def prepare(settings, body, discovery=False):
         if category in ("text", "image"):
             row["tools"] = ",".join(sorted(tools))
         name = channels.clean_name(body.get("name"))
-        if any(m["category"] == category and m["id"] != row["id"] and m["name"] == name and m["model"] == model
-               for m in settings.get("bindings", {}).values()):
-            raise Fail(400, "此模型已有相同的显示名称，请换个名称以区分付费账号。")
+        for other in settings.get("bindings", {}).values():
+            if other["id"] == row["id"] or other["category"] != category or other["model"] != model:
+                continue
+            if body.get("supplier_id"):
+                if other["credential"] == credential and other["protocol"] == protocol:
+                    raise Fail(400, "此供应商已添加相同用途和协议的模型，请直接编辑。")
+            elif other["name"] == name:
+                raise Fail(400, "此模型已有相同的显示名称，请换个名称以区分付费账号。")
         currency, rate = price(body.get("currency", (old or {}).get("currency","CNY")),
                                body.get("price", (old or {}).get("price","")))
         row.update(price=rate, currency=currency)
         row.update(name=name, model=model,
                    resolutions=[], ratios=[], min_s=1, max_s=30)
+        if old and category == "video" and all(row[k] == old[k] for k in ("model", "protocol", "base_url")):
+            for field in ("resolutions", "ratios", "min_s", "max_s", "capabilities"):
+                if field in old:
+                    row[field] = old[field]
         if protocol in video.NATIVE:
             row["kind"] = protocol
             video.configure(row)
@@ -136,7 +160,7 @@ def change(settings, row, action):
                 video = ident
             else:
                 defaults[category] = ident
-    used = {r["credential"] for r in bindings.values()}
+    used = {r["credential"] for r in bindings.values()} | set(settings.get("suppliers", {}))
     return dict(bindings=bindings, credentials={k: credentials[k] for k in used},
                 defaults=defaults, default=video, video_choice_required=needs_choice)
 
