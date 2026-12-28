@@ -1,10 +1,36 @@
+<div align="center">
+
 ![无界画布 · Boundless Canvas｜让创意，不止于边界。](docs/assets/boundless-canvas.jpg)
 
 # 无界画布 · Boundless Canvas
 
-无界画布是一个可以自己部署的 AI 影像创作平台。可以从一句创意生成剧本和分镜，也可以直接导入图片做视频。用自由画布试拍不同版本，或在分镜工作台逐镜选片，最后连播并导出成片。
+**可以自己部署的 AI 影像创作平台**<br>
+从一句创意到剧本、分镜、图片和视频，最后连播并导出成片
 
-文字、图片和视频可分别选择管理员共享接口或个人接口。视频支持 MiniMax H3 网关、JSON 视频任务、Grok Imagine 和 Seedance 方舟协议。模型能否生成取决于服务商的实际路由和账号权限。
+**当前版本：v2.0.2**
+
+[![最新版本](https://img.shields.io/github/v/release/zi-fei-yu-2020/boundless-canvas?label=版本&color=16302c)](https://github.com/zi-fei-yu-2020/boundless-canvas/releases)
+[![开源协议 MIT](https://img.shields.io/badge/协议-MIT-d73f17)](LICENSE)
+[![Python 3.12](https://img.shields.io/badge/Python-3.12-3776ab?logo=python&logoColor=white)](#windows-本地预览)
+[![Docker 镜像](https://img.shields.io/badge/Docker-ghcr.io-2496ed?logo=docker&logoColor=white)](#docker-compose)
+
+[快速开始](#快速开始) · [使用指南](#使用指南) · [我的配置](#我的配置) · [管理后台](#管理后台) · [部署指南](deploy/README.md) · [版本发布](https://github.com/zi-fei-yu-2020/boundless-canvas/releases) · [开源协议](#开源协议)
+
+</div>
+
+## 功能一览
+
+| 功能 | 能做什么 |
+|---|---|
+| **视频创作** | 用一张首帧和一句要求生成视频，支持续拍、重做和搜索作品 |
+| **图片创作** | 文生图、图生图、局部重绘、扩图、去背景和放大 |
+| **自由画布** | 用节点组织图片和视频，取尾帧接着拍，连成一条故事 |
+| **分镜工作台** | 从创意或剧本拆镜，批量生成首帧和视频，逐镜选片后导出 |
+| **素材库** | 保存角色和场景设定，在不同画布里重复使用 |
+| **模型配置** | 文字、图片和视频分别选择管理员共享接口或个人接口 |
+| **管理后台** | 用户授权、每日额度与预算、用量明细和全站任务 |
+
+视频支持 MiniMax H3 网关、JSON 视频任务、Grok Imagine 和 Seedance 方舟协议。模型能否生成取决于服务商的实际路由和账号权限。
 
 [![FastAI · MiniMax H3 参考价每秒 0.07 元，点击注册](docs/assets/fastai-banner.png)](https://www.fastaitoken.com/register?aff=R77459FR9JU6&utm=video)
 
@@ -14,17 +40,36 @@
 
 https://github.com/user-attachments/assets/f8628ac0-dbfe-48d3-bb9a-ca83527ce2eb
 
-[在浏览器中单独播放](https://cdn.jsdelivr.net/gh/zi-fei-yu-2020/boundless-canvas@a0bec76a74ab7ee641c5abf659ba9f01ccb7eea6/docs/demo/site-tour.mp4)　[下载原画质 WebM（约 76 MB）](https://raw.githubusercontent.com/zi-fei-yu-2020/boundless-canvas/a0bec76a74ab7ee641c5abf659ba9f01ccb7eea6/docs/demo/site-tour.webm)
+全长 13 分 29 秒，无声。录屏保留了旧版界面，下方截图来自当前版本。
 
-全长 13 分 29 秒，无声。录屏保留了旧版界面。下方截图来自当前版本，演示了图片创作、视频生成、画布续拍和分镜导出。以下章节链接会在独立播放器中打开。
+- **跳到章节**：[00:51 创作页生成](https://cdn.jsdelivr.net/gh/zi-fei-yu-2020/boundless-canvas@a0bec76a74ab7ee641c5abf659ba9f01ccb7eea6/docs/demo/site-tour.mp4#t=51) · [05:42 用户管理](https://cdn.jsdelivr.net/gh/zi-fei-yu-2020/boundless-canvas@a0bec76a74ab7ee641c5abf659ba9f01ccb7eea6/docs/demo/site-tour.mp4#t=342) · [07:08 个人接口与画布续拍](https://cdn.jsdelivr.net/gh/zi-fei-yu-2020/boundless-canvas@a0bec76a74ab7ee641c5abf659ba9f01ccb7eea6/docs/demo/site-tour.mp4#t=428)
+- **其他方式**：[在浏览器中单独播放](https://cdn.jsdelivr.net/gh/zi-fei-yu-2020/boundless-canvas@a0bec76a74ab7ee641c5abf659ba9f01ccb7eea6/docs/demo/site-tour.mp4) · [下载原画质 WebM（约 76 MB）](https://raw.githubusercontent.com/zi-fei-yu-2020/boundless-canvas/a0bec76a74ab7ee641c5abf659ba9f01ccb7eea6/docs/demo/site-tour.webm)
 
-[00:51 创作页生成](https://cdn.jsdelivr.net/gh/zi-fei-yu-2020/boundless-canvas@a0bec76a74ab7ee641c5abf659ba9f01ccb7eea6/docs/demo/site-tour.mp4#t=51)　[05:42 用户管理](https://cdn.jsdelivr.net/gh/zi-fei-yu-2020/boundless-canvas@a0bec76a74ab7ee641c5abf659ba9f01ccb7eea6/docs/demo/site-tour.mp4#t=342)　[07:08 个人接口与画布续拍](https://cdn.jsdelivr.net/gh/zi-fei-yu-2020/boundless-canvas@a0bec76a74ab7ee641c5abf659ba9f01ccb7eea6/docs/demo/site-tour.mp4#t=428)
+<details>
+<summary><b>展开完整目录</b></summary>
 
-[快速开始](#快速开始)　[登录与注册](#登录与注册)　[创作页](#创作页)　[画布续拍](#画布续拍)　[分镜工作台](#分镜工作台)　[我的配置](#我的配置)　[管理后台](#管理后台)　[部署指南](deploy/README.md)　[版本发布](https://github.com/zi-fei-yu-2020/boundless-canvas/releases)
+- [快速开始](#快速开始)：[Windows 本地预览](#windows-本地预览) · [Docker Compose](#docker-compose)
+- [使用指南](#使用指南)：[登录与注册](#登录与注册) · [创作页](#创作页) · [画布续拍](#画布续拍) · [分镜工作台](#分镜工作台)
+- [我的配置](#我的配置)：[添加个人接口](#添加个人接口) · [支持的协议](#支持的协议) · [管理员关闭自配后](#管理员关闭自配后)
+- [管理后台](#管理后台)：[用户管理](#用户管理) · [手机管理](#手机管理)
+- [生成参数与费用](#生成参数与费用)
+- [视频接口对接](#视频接口对接)
+- [开发与发布](#开发与发布)
+- [开源协议](#开源协议)
+
+</details>
 
 ## 快速开始
 
-**升级到 v2.0.0 前，请先停服并备份整个数据卷和部署配置。** 首次启动会加密共享视频接口密钥，回退到旧版需要恢复升级前的备份。端口默认只绑定本机，详见[升级与备份说明](deploy/README.md#从旧版升级)。首次安装可直接克隆仓库。
+> [!IMPORTANT]
+> **升级到 v2.0.0 前，请先停服并备份整个数据卷和部署配置。** 首次启动会加密共享视频接口密钥，回退到旧版需要恢复升级前的备份。端口默认只绑定本机，详见[升级与备份说明](deploy/README.md#从旧版升级)。
+
+首次安装可直接克隆仓库，再选择下面一种方式启动。
+
+| 方式 | 适合 | 默认地址 |
+|---|---|---|
+| [Windows 本地预览](#windows-本地预览) | 在自己电脑上试用或开发 | `http://127.0.0.1:18017` |
+| [Docker Compose](#docker-compose) | 长期运行或部署到服务器 | `http://127.0.0.1:18117` |
 
 ```sh
 git clone https://github.com/zi-fei-yu-2020/boundless-canvas.git
@@ -39,57 +84,61 @@ cd boundless-canvas
 powershell -ExecutionPolicy Bypass -File .\run_local.ps1
 ```
 
-首次启动会创建虚拟环境并安装依赖。在浏览器中打开以下地址。
-
-```text
-http://127.0.0.1:18017
-```
+首次启动会创建虚拟环境并安装依赖，完成后在浏览器中打开 <http://127.0.0.1:18017>。
 
 测试用户名和随机密码保存在 `work/local/config.json` 中。标有 `"admin": true` 的账号可以进入管理后台。
 
 ### Docker Compose
 
-在项目根目录执行以下命令。已有配置时跳过复制步骤，保留原有的 `.env` 和 `config.json`。
+1. 在项目根目录复制配置。已有配置时跳过这一步，保留原有的 `.env` 和 `config.json`。
 
-```sh
-cp deploy/compose.env.example .env
-cp deploy/gateway_config.example.json config.json
-```
+   ```sh
+   cp deploy/compose.env.example .env
+   cp deploy/gateway_config.example.json config.json
+   ```
 
-**先修改 `config.json` 中的管理员密码**，长度为 8 到 128 个字符。示例密码无法启动服务。保存后拉取镜像并启动。
+2. **修改 `config.json` 中的管理员密码**，长度为 8 到 128 个字符。示例密码无法启动服务。
 
-```sh
-docker compose pull
-docker compose up -d --no-build
-```
+3. 拉取镜像并启动。
 
-容器启动后，在浏览器中打开以下地址。
+   ```sh
+   docker compose pull
+   docker compose up -d --no-build
+   ```
 
-```text
-http://127.0.0.1:18117
-```
+4. 在浏览器中打开 <http://127.0.0.1:18117>，使用 `config.json` 中的用户名和密码登录。
 
-使用 `config.json` 中的用户名和密码登录。公网部署、HTTPS、数据卷备份和升级步骤见 [部署指南](deploy/README.md)。
+公网部署、HTTPS、数据卷备份和升级步骤见 [部署指南](deploy/README.md)。
 
-本地和容器部署都通过接口调用生成模型。未配置时可浏览已有作品、导入素材和编辑画布。配置后提交真实任务可能产生费用。
+> [!NOTE]
+> 本地和容器部署都通过接口调用生成模型。未配置时可浏览已有作品、导入素材和编辑画布。配置后提交真实任务可能产生费用。
 
-## 登录与注册
+## 使用指南
+
+### 登录与注册
 
 使用用户名和密码登录。点击密码框右侧的眼睛图标即可查看或隐藏密码。
 
 ![电脑端登录页，密码框右侧有眼睛图标](docs/screenshots/sign-in.png)
 
-**手机注册**　默认开放注册，无需邀请码。注册后会进入「我的配置」。新注册的用户默认没有共享接口权限。
+默认开放注册，无需邀请码。注册后会进入「我的配置」。新注册的用户默认没有共享接口权限。
+
+<details>
+<summary>查看手机注册页</summary>
 
 <p align="center">
   <img src="docs/screenshots/register-mobile.png" width="300" alt="手机注册页，填写用户名和密码后注册并登录">
 </p>
 
-## 创作页
+</details>
 
-### 视频创作
+### 创作页
 
-上传图片或从图片作品中选一张首帧，写下动作、运镜和声音要求，选择时长与视频模型。生成完成后会清空提示词，并打开暂停的预览。空闲时，「作品回顾」会展示当前页可播放的作品，可以换一个预览，也可以点「改一改」复用首帧和提示词。没有可播放作品时会展示可直接套用的示例。
+#### 视频创作
+
+上传图片或从图片作品中选一张首帧，写下动作、运镜和声音要求，选择时长与视频模型。生成完成后会清空提示词，并打开暂停的预览。
+
+空闲时，「作品回顾」会展示当前页可播放的作品，可以换一个预览，也可以点「改一改」复用首帧和提示词。没有可播放作品时会展示可直接套用的示例。
 
 ![视频创作页，左侧以海边电车为首帧，右侧显示作品回顾、六条视频和底部分页](docs/screenshots/create.png)
 
@@ -99,9 +148,10 @@ http://127.0.0.1:18117
 <p align="center">
   <img src="docs/screenshots/create-mobile.png" width="320" alt="手机创作页，作品每行三条，每页六条，底部翻页">
 </p>
+
 </details>
 
-### 图片创作
+#### 图片创作
 
 切换到「图片」，输入画面描述，或添加参考图修改已有作品。图片编辑器支持局部重绘、扩图、去背景和本地放大。打开图片后，点「用作视频首帧」即可转到视频创作。
 
@@ -120,15 +170,18 @@ http://127.0.0.1:18117
 
 </details>
 
-## 画布续拍
+### 画布续拍
 
-1. 在电脑上打开画布，用「加图片」导入首帧，或点「加作品」放入已有视频。点一下图片选中，再点「生成视频」打开生成面板（右键单击也可以）。双击图片预览。手机上只能查看和连播。
-2. 选中视频，点「接着拍」提取尾帧。也可以在预览中暂停，指定从哪一帧开始续拍。
-3. 选中喜欢的视频，点「加进故事」，在下方拖动片段调整顺序。点「连起来看」预览，再点「导出成一条」。
+1. **放入首帧**：在电脑上打开画布，用「加图片」导入首帧，或点「加作品」放入已有视频。
+2. **生成视频**：点一下图片选中，再点「生成视频」打开生成面板（右键单击也可以）。双击图片预览。
+3. **接着拍**：选中视频，点「接着拍」提取尾帧。也可以在预览中暂停，指定从哪一帧开始续拍。
+4. **连成故事**：选中喜欢的视频，点「加进故事」，在下方拖动片段调整顺序。点「连起来看」预览，再点「导出成一条」。
+
+手机上只能查看和连播。
 
 ![自由画布中两段纸船视频由中间的尾帧衔接，自由故事条已导出两段视频](docs/screenshots/board.png)
 
-## 分镜工作台
+### 分镜工作台
 
 从画布打开「剧本拆镜」，可以从一句创意开始，也可以导入 TXT 或 Markdown 剧本。设定目标时长和镜头数，确认剧本、素材清单和分镜草稿后，再追加到工作台。
 
@@ -160,7 +213,9 @@ http://127.0.0.1:18117
 | 共享接口 | 管理员配置并启用接口，给用户授权 | 直接提交，使用管理员的服务商账户 |
 | 个人接口 | 管理员允许用户自配，用户保存自己的接口 | 直接提交，使用自己的服务商账户 |
 
-两种方式都直接提交，不进站内队列。服务商可能限流。视频额度按每 5 秒计 1 份，不满 5 秒向上取整。管理员也可设置每日秒数、预算，以及个人接口是否计入站内额度。
+- 两种方式都直接提交，不进站内队列。服务商可能限流。
+- 视频额度按每 5 秒计 1 份，不满 5 秒向上取整。
+- 管理员也可设置每日秒数、预算，以及个人接口是否计入站内额度。
 
 ### 添加个人接口
 
@@ -170,7 +225,24 @@ http://127.0.0.1:18117
 2. 保存后在「添加模型」弹窗选择用途和协议，再点「读取模型」或填写模型 ID。以后可以点供应商旁的「＋ 模型」继续添加。MiniMax 和 Grok 都在「视频」中配置。
 3. 在「默认模型」为文字、图片和视频分别选择供应商和模型，切换后自动保存。已提交的任务继续使用原配置。
 
-部分中转的目录没有列出全部可用模型。例如，使用 Magpie 的 Grok Imagine Video 1.5 时，选择「视频任务 · /v1/videos JSON」，在「常用 ID」点 `grok-imagine-video-1.5`。常用 ID 仅供选填，具体权限以供应商为准。
+> [!TIP]
+> 部分中转的目录没有列出全部可用模型。例如，使用 Magpie 的 Grok Imagine Video 1.5 时，选择「视频任务 · /v1/videos JSON」，在「常用 ID」点 `grok-imagine-video-1.5`。常用 ID 仅供选填，具体权限以供应商为准。
+
+![电脑端我的配置，左侧选择默认模型，右侧按供应商管理文字、图片和视频模型](docs/screenshots/my-config.png)
+
+更换地址时要重新填写密钥。供应商有视频正在生成时，需等任务结束再更换连接。
+
+<details>
+<summary>查看手机端配置</summary>
+
+<p align="center">
+  <img src="docs/screenshots/my-config-mobile.png" width="300" alt="手机端我的配置，默认模型下方是供应商列表">
+  <img src="docs/screenshots/add-model-mobile.png" width="300" alt="添加模型弹窗，可选择常用 ID 或读取供应商目录">
+</p>
+
+</details>
+
+### 支持的协议
 
 - **文字**支持 Chat Completions、Responses、Anthropic Messages 和 Gemini 原生协议。需要看图时，请确认模型具备视觉能力并勾选。
 - **图片**支持 Images 文生图、单图或多图编辑，以及 Gemini 原生生图。Gemini 使用 `/v1beta/models/{模型ID}:generateContent`，最多可传四张参考图。局部重绘、扩图和去背景需选择支持对应能力的 Images 编辑接口。
@@ -184,16 +256,12 @@ http://127.0.0.1:18117
 | 视频网关 / FastAI 视频网关 | 兼容素材上传和视频生成的网关 | 首帧，部分模型支持参考图 |
 | 简易视频接口 | 与下方简易协议一致的自建服务 | 首帧和参考图 |
 
+<details>
+<summary>JSON 视频任务的请求过程</summary>
+
 JSON 视频任务通过 `POST /v1/videos` 发送 `input_reference` 和 `content` 中的首帧，按 `GET /v1/videos/{任务号}` 查询进度，完成后优先下载返回的视频链接。仅返回完成状态时，从 `/v1/videos/{任务号}/content` 下载。若服务商要求先上传素材再调用 `/v1/videos/generations`，请选择视频网关。Grok 和 Seedance 的原生协议使用各自的任务路径，服务商未列出接入点时可手填 ID。
 
-![电脑端我的配置，左侧选择默认模型，右侧按供应商管理文字、图片和视频模型](docs/screenshots/my-config.png)
-
-**手机端配置**　默认模型和供应商列表上下排列。更换地址时要重新填写密钥。供应商有视频正在生成时，需等任务结束再更换连接。
-
-<p align="center">
-  <img src="docs/screenshots/my-config-mobile.png" width="300" alt="手机端我的配置，默认模型下方是供应商列表">
-  <img src="docs/screenshots/add-model-mobile.png" width="300" alt="添加模型弹窗，可选择常用 ID 或读取供应商目录">
-</p>
+</details>
 
 ### 管理员关闭自配后
 
@@ -217,11 +285,16 @@ JSON 视频任务通过 `POST /v1/videos` 发送 `input_reference` 和 `content`
 
 ![编辑用户的密码、每日额度、共享接口权限](docs/screenshots/user-edit.png)
 
-普通用户可在「我的配置」修改自己的密码，个人接口配置保留。图片、角色和场景在素材库里删除，仍被画布或设定使用时会提示在哪里。
-
-停用账号会注销已有登录。管理员重置密码会清除该用户的个人接口和默认选择。删除前需等任务结束，删除后保留已有作品和画布，原用户名不能再次注册。
+- **修改密码**：普通用户可在「我的配置」修改自己的密码，个人接口配置保留。
+- **重置密码**：管理员重置密码会清除该用户的个人接口和默认选择。
+- **停用账号**：会注销已有登录。
+- **删除账号**：需等任务结束。删除后保留已有作品和画布，原用户名不能再次注册。
+- **删除素材**：图片、角色和场景在素材库里删除，仍被画布或设定使用时会提示在哪里。
 
 ### 手机管理
+
+<details>
+<summary>查看手机端管理概览和用户管理</summary>
 
 左图为管理概览，右图为用户管理。点击图片可以查看原图。
 
@@ -230,9 +303,14 @@ JSON 视频任务通过 `POST /v1/videos` 发送 `input_reference` 和 `content`
   <img src="docs/screenshots/users-mobile.png" width="44%" alt="手机用户管理，可设置注册开关并编辑用户">
 </p>
 
+</details>
+
 ## 生成参数与费用
 
-**视频接口**　时长和分辨率取决于模型。系统根据裁剪后的首帧选择模型支持的接近比例，输出尺寸以生成结果为准。页面金额为预估，实际扣费以服务商为准。断线后系统不会自动重复下单。已有服务商任务号时，重启后会继续查询结果。生成请求发出后不能取消；对方接了单但本站没取到成片时，点「重新取片」即可，不另外下单。
+- **时长和尺寸**：时长和分辨率取决于模型。系统根据裁剪后的首帧选择模型支持的接近比例，输出尺寸以生成结果为准。
+- **费用**：页面金额为预估，实际扣费以服务商为准。
+- **断线和重启**：断线后系统不会自动重复下单。已有服务商任务号时，重启后会继续查询结果。
+- **取消和取片**：生成请求发出后不能取消。对方接了单但本站没取到成片时，点「重新取片」即可，不另外下单。
 
 ## 视频接口对接
 
@@ -308,9 +386,35 @@ Content-Type: application/json
 
 ## 开发与发布
 
-- [服务端](src/) 的入口为 `gateway.py`（容器里先经过 `entry.py`），本地预览用 `dev_server.py`。任务处理在 `studio.py`，网页接口按用途分在 `routes_*.py`。个人供应商管理在 `suppliers.py`，文字和图片协议在 `providers.py`，视频协议在 `channels.py` 和 `video_protocols.py`。画布、分镜和批次分别在 `boards.py`、`board_shots.py` 和 `shot_batches.py`。
-- [前端页面](src/web/) 的样式和脚本分别位于 `static/css/` 和 `static/js/`。修改文案后可用 [字体脚本](scripts/build_font.py) 更新字形，详见 [字体授权](src/web/static/font/OFL.txt)。
-- [测试](tests/) 在仓库根目录运行 `python -m pytest tests -q`，依赖安装见 [部署指南](deploy/README.md)。[演示录像](docs/demo/) 和 [页面截图](docs/screenshots/) 存在 `docs/`。
-- `work/` 保存本机配置和验证数据，默认预览实例在 `work/local/`，可用 `H3_DEV_HOME` 指定独立实例。该目录不进入 Git 和 Docker 镜像。
+| 位置 | 内容 |
+|---|---|
+| [`src/`](src/) | 服务端。入口为 `gateway.py`，容器里先经过 `entry.py`，本地预览用 `dev_server.py` |
+| `src/studio.py`、`src/routes_*.py` | 任务处理，以及按用途拆分的网页接口 |
+| `src/suppliers.py`、`src/providers.py` | 个人供应商管理，以及文字和图片协议 |
+| `src/channels.py`、`src/video_protocols.py` | 视频协议 |
+| `src/boards.py`、`src/board_shots.py`、`src/shot_batches.py` | 画布、分镜和批次 |
+| [`src/web/`](src/web/) | 前端页面，样式和脚本分别位于 `static/css/` 和 `static/js/` |
+| [`tests/`](tests/) | 自动化测试 |
+| [`docs/`](docs/) | [演示录像](docs/demo/)和[页面截图](docs/screenshots/) |
+| `work/` | 本机配置和验证数据，不进入 Git 和 Docker 镜像。默认预览实例在 `work/local/`，可用 `H3_DEV_HOME` 指定独立实例 |
+
+在仓库根目录运行测试，依赖安装见 [部署指南](deploy/README.md)。
+
+```sh
+python -m pytest tests -q
+```
+
+修改界面文案后，可用 [字体脚本](scripts/build_font.py) 更新字形。
 
 每次推送到 `main`，[发布工作流](.github/workflows/image.yml) 会先运行测试和镜像冒烟检查，通过后构建 `ghcr.io/zi-fei-yu-2020/boundless-canvas` 镜像，递增版本号并更新 `latest`。在 [Releases](https://github.com/zi-fei-yu-2020/boundless-canvas/releases) 可以查看各版更新记录、镜像拉取命令和部署说明。
+
+## 开源协议
+
+本项目以 [MIT 协议](LICENSE) 开源。可以自由使用、修改、分发和商用，保留版权声明和协议全文即可。软件按原样提供，不附带任何担保。
+
+以下内容不适用 MIT 协议：
+
+- **界面字体**：思源黑体子集，使用 [SIL Open Font License 1.1](src/web/static/font/OFL.txt)。
+- **第三方名称和标志**：FastAI、MiniMax、Grok、Seedance 等归各自权利人所有。
+
+第三方依赖遵循各自的协议。通过接口生成的内容，使用权限以对应服务商的条款为准。
