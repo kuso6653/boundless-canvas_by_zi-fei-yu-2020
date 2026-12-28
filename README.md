@@ -414,3 +414,7 @@ python -m pytest tests -q
 - **第三方名称和标志**：FastAI、MiniMax、Grok、Seedance 等归各自权利人所有。
 
 第三方依赖遵循各自的协议。通过接口生成的内容，使用权限以对应服务商的条款为准。
+
+## LINUX DO
+
+感谢 LINUX DO 社区提供的交流空间。欢迎访问 [LINUX DO](https://linux.do)，与开发者交流 AI、开源项目和技术实践。
