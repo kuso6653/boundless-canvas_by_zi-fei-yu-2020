@@ -7,14 +7,12 @@
 **可以自己部署的 AI 影像创作平台**<br>
 从一句创意到剧本、分镜、图片和视频，最后连播并导出成片
 
-**当前版本：v2.0.2**
-
 [![最新版本](https://img.shields.io/github/v/release/zi-fei-yu-2020/boundless-canvas?label=版本&color=16302c)](https://github.com/zi-fei-yu-2020/boundless-canvas/releases)
 [![开源协议 MIT](https://img.shields.io/badge/协议-MIT-d73f17)](LICENSE)
 [![Python 3.12](https://img.shields.io/badge/Python-3.12-3776ab?logo=python&logoColor=white)](#windows-本地预览)
 [![Docker 镜像](https://img.shields.io/badge/Docker-ghcr.io-2496ed?logo=docker&logoColor=white)](#docker-compose)
 
-[快速开始](#快速开始) · [使用指南](#使用指南) · [我的配置](#我的配置) · [管理后台](#管理后台) · [部署指南](deploy/README.md) · [版本发布](https://github.com/zi-fei-yu-2020/boundless-canvas/releases) · [开源协议](#开源协议)
+[快速开始](#快速开始) · [使用指南](#使用指南) · [我的配置](#我的配置) · [管理后台](#管理后台) · [部署指南](deploy/README.md) · [版本发布](https://github.com/zi-fei-yu-2020/boundless-canvas/releases) · [开源协议](#开源协议) · [LINUX DO](https://linux.do)
 
 </div>
 
@@ -32,9 +30,7 @@
 
 视频支持 MiniMax H3 网关、JSON 视频任务、Grok Imagine 和 Seedance 方舟协议。模型能否生成取决于服务商的实际路由和账号权限。
 
-[![FastAI · MiniMax H3 参考价每秒 0.07 元，点击注册](docs/assets/fastai-banner.png)](https://www.fastaitoken.com/register?aff=R77459FR9JU6&utm=video)
-
-本项目使用 [FastAI](https://www.fastaitoken.com/register?aff=R77459FR9JU6&utm=video) 调试视频接口，录屏中的两段列车视频由 MiniMax H3 Time 生成。
+录屏中的两段列车视频由 MiniMax H3 Time 生成。
 
 ## 完整操作录屏
 
@@ -219,7 +215,7 @@ powershell -ExecutionPolicy Bypass -File .\run_local.ps1
 
 ### 添加个人接口
 
-使用演示中的服务时，可先[注册 FastAI](https://www.fastaitoken.com/register?aff=R77459FR9JU6&utm=video)，再在「我的配置」中填写站点地址 `https://www.fastaitoken.com` 和自己的 API 密钥。
+使用演示中的服务时，在「我的配置」中填写服务商提供的站点地址和 API 密钥。
 
 1. 在「我的配置」点「添加供应商」，在弹窗填写名称、公网 HTTPS 地址和密钥。一个供应商下的模型共用这份连接信息。
 2. 保存后在「添加模型」弹窗选择用途和协议，再点「读取模型」或填写模型 ID。以后可以点供应商旁的「＋ 模型」继续添加。MiniMax 和 Grok 都在「视频」中配置。
