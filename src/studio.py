@@ -115,8 +115,8 @@ class Studio:
         self.jobs, self.lives = {}, {}
         self.seen = {}          # 每个人最近一次来是什么时候，只在内存里
         self.personal = personal.Settings(settings.data)
-        self.channels = channels.Channels(settings.data / "channels.json", self.personal.cipher)
         self.shared_models = Shared(settings.data, self.personal.cipher)
+        self.channels = self.shared_models.videos
         self.usage = usage.Usage(settings.data)
         self.personal_http = personal.PublicHttp()
         self.prefs = channels.Prefs(settings.data / "site.json")
@@ -310,7 +310,7 @@ class Studio:
                     if providers.is_personal(channel) and not self.personal.for_job(job):
                         raise Fail(409, "接口已变更，请刷新再提交。")
                     current = self.latest_user(user)
-                    if job.channel_stamp and (channel_stamp(self._channel(current, channel)) != job.channel_stamp or
+                    if job.channel_stamp and (channel_stamp(self._channel(current, channel) or {}) != job.channel_stamp or
                                               stamp and stamp != job.channel_stamp):
                         raise Fail(409, "共享接口已变更，请重新确认。")
                     payer = "personal" if providers.is_personal(channel) else "shared"
@@ -379,6 +379,9 @@ class Studio:
         if settings.get("video_choice_required"):
             raise Fail(409, "原来的模型已经删除，请重新选择出片方式。")
         enabled = self.channels.public() if user.shared else []
+        default = self.shared_models.video_default(enabled)
+        if default:
+            return default
         if len(enabled) == 1:
             return enabled[0]["id"]
         if not enabled:
@@ -556,6 +559,13 @@ class Studio:
                 shown = shown[:HISTORY]
             prefs = self.personal.read(user)
             available = self.channels.public() if user.shared else []
+            default = prefs.get("default")
+            if default is None:
+                default = self.shared_models.video_default(available)
+            for item in available:
+                row = self.channels.get(item["id"])
+                if row:
+                    item["name"] = suppliers.display_name(self.shared_models.settings, row, item["name"])
             allow_personal = self.can_personal(user)
             needs_choice = bool(prefs.get("default") in ("", "gpu") or prefs.get("video_choice_required") or
                                 (not allow_personal and providers.is_personal(prefs.get("default"))))
@@ -571,7 +581,7 @@ class Studio:
             return {"online": bool(available), "offline_reason": reason,
                     "access": {"shared": user.shared, "personal": allow_personal, "personal_enabled": self.prefs.allow_personal},
                     **gallery, "jobs": [self.view(j, user) for j in shown],
-                    "channels": available, "default_channel": None if needs_choice else prefs.get("default"),
+                    "channels": available, "default_channel": None if needs_choice else default,
                     "needs_choice": needs_choice,
                     "models": self.model_view(user),
                     "shared_channels": self.channels.availability(),

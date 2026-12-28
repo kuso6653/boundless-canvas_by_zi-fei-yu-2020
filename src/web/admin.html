@@ -4,13 +4,15 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <meta name="color-scheme" content="light dark">
-<meta name="description" content="管理用户和外部视频接口。">
+<meta name="description" content="管理共享供应商、模型和用户权限。">
 <title>管理 - 无界画布</title>
 <link rel="icon" href="/static/icon.svg" type="image/svg+xml">
 <link rel="stylesheet" href="/static/font/font.css">
 <link rel="stylesheet" href="/static/css/base.css">
+<link rel="stylesheet" href="/static/css/model-directory.css">
 <link rel="stylesheet" href="/static/css/admin.css">
 <script src="/static/js/common.js" defer></script>
+<script src="/static/js/model-directory.js" defer></script>
 <script src="/static/js/admin.js" defer></script>
 </head>
 <body>
@@ -30,9 +32,9 @@
   <dl class="stats" id="stats" aria-label="概况"></dl>
 
   <aside class="side">
-    <section class="card" aria-labelledby="mode-title">
-      <header><h2>共享模型与用量</h2><a class="calm small" href="/admin/models">进入管理</a></header>
-      <p class="fact">配置文字和图片模型，按用户、模型与付款来源核对费用。</p>
+    <section class="card" aria-labelledby="usage-title">
+      <header><h2 id="usage-title">用量与费用</h2><a class="calm small" href="/admin/models">查看明细</a></header>
+      <p class="fact">按用户、模型和付款来源查询调用记录，核对服务商账单。</p>
     </section>
     <section class="card" aria-labelledby="mode-title">
       <header><h2 id="mode-title">接口权限</h2></header>
@@ -47,10 +49,15 @@
 
   <section class="card channels" aria-labelledby="channel-title">
     <header>
-      <div><h2 id="channel-title">视频接口</h2><p>填好地址和密钥，已授权的用户就能选。密钥只存在这台服务器上，别人看不到。</p></div>
-      <button type="button" class="main" id="channel-add">添加接口</button>
+      <div><h2 id="channel-title">共享供应商与模型</h2><p>同一供应商只需填写一次地址和密钥。在<a href="/admin/users">用户管理</a>中按用途授权。</p></div>
+      <button type="button" class="main" id="new-supplier">＋ 添加供应商</button>
     </header>
-    <div id="channel-list" class="table"></div>
+    <div class="site-picks">
+      <h3>共享默认模型</h3>
+      <div id="model-picks"></div>
+      <p id="notice" role="status">用户已选择的默认模型优先。</p>
+    </div>
+    <div id="supplier-list"></div>
   </section>
 
   <section class="card tasks" aria-labelledby="job-title">
@@ -64,24 +71,6 @@
   </section>
 </main>
 
-<dialog class="sheet" id="channel-sheet" aria-labelledby="sheet-title">
-  <form id="channel-form" method="dialog" novalidate>
-    <header><h2 id="sheet-title">添加接口</h2><button type="button" class="quiet" id="sheet-close" aria-label="关闭" title="关闭（Esc）"><svg class="icon" aria-hidden="true"><use href="/static/icons.svg#x"></use></svg></button></header>
-    <div class="fields">
-      <label class="full">地址<input type="url" name="base_url" required maxlength="300" placeholder="粘贴服务商提供的接口地址" inputmode="url" autocomplete="off" spellcheck="false"><small id="url-note"></small></label>
-      <label class="full">密钥<input type="password" name="api_key" maxlength="500" autocomplete="new-password" spellcheck="false"><small id="key-note"></small></label>
-      <label class="full">接口类型<select name="kind"><option value="gateway">视频网关（FastAIToken 这类）</option><option value="videos-json">视频任务 · /v1/videos JSON</option><option value="grok">Grok Imagine · xAI</option><option value="seedance">Seedance · 方舟 / ModelArk</option><option value="simple">自己写的服务（按本项目的约定）</option></select></label>
-      <label class="full" id="model-pick">模型<select name="model_pick"></select></label>
-      <label class="full" id="model-type">模型名<input type="text" name="model" maxlength="80" autocomplete="off" spellcheck="false"></label>
-      <small class="full" id="model-note"></small>
-      <label>每秒预估单价<input name="price" inputmode="decimal" placeholder="留空为未知"></label>
-      <label>币种<select name="currency"><option>CNY</option><option>USD</option></select></label>
-      <label>显示名称<input type="text" name="name" required maxlength="40" placeholder="创作页上看到的名字" autocomplete="off"></label>
-      <label>密钥放在<select name="auth"><option value="bearer">Authorization: Bearer</option><option value="x-api-key">X-API-Key</option></select></label>
-    </div>
-    <p class="problem" id="sheet-problem" role="alert" hidden></p>
-    <footer><p class="fact">保存后会自动测一次连接，不花钱。</p><button type="submit" class="main" id="sheet-save">保存</button></footer>
-  </form>
-</dialog>
+<!-- model-dialogs -->
 </body>
 </html>

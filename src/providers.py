@@ -62,7 +62,7 @@ def video_options(settings):
             yield {**personal.public(row), "name": suppliers.display_name(settings, row, row["name"])}
 
 
-def prepare(settings, body, discovery=False):
+def prepare(settings, body, discovery=False, *, shared_video=False):
     if any(not isinstance(v, str) for v in body.values()):
         raise Fail(400, "请检查模型配置。")
     category, protocol = body.get("category"), body.get("protocol")
@@ -74,7 +74,8 @@ def prepare(settings, body, discovery=False):
     if old and category != old["category"]:
         raise Fail(400, "更换用途请添加新模型。")
     body = suppliers.model_input(settings, body)
-    url = personal.clean_url(body.get("base_url"))
+    site_video = shared_video and category == "video"
+    url = (channels.clean_url if site_video else personal.clean_url)(body.get("base_url"))
     if protocol == "fastai-video":
         if url not in suppliers.FAST_URLS:
             raise Fail(400, "请选择通用网关协议，或填写 FastAI 视频地址。")
@@ -102,7 +103,7 @@ def prepare(settings, body, discovery=False):
                enabled=True, revision=uuid.uuid4().hex, id=old["id"] if old else "model-" + uuid.uuid4().hex)
     if not discovery:
         model = body.get("model", "").strip()
-        if not model or len(model) > 180 or not model.isprintable():
+        if (not model and not (site_video and protocol == "simple")) or len(model) > 180 or not model.isprintable():
             raise Fail(400, "请填写模型 ID，最多 180 字。")
         if protocol == "gemini" and not re.fullmatch(r"[\w.-]+", model):
             raise Fail(400, "请填写 Gemini 模型短名称。")
@@ -113,7 +114,7 @@ def prepare(settings, body, discovery=False):
             raise Fail(400, "请选择与协议匹配的模型能力。")
         if category in ("text", "image"):
             row["tools"] = ",".join(sorted(tools))
-        name = channels.clean_name(body.get("name"))
+        name = channels.clean_name(body.get("name") or ("简易视频接口" if site_video and not model else ""))
         for other in settings.get("bindings", {}).values():
             if other["id"] == row["id"] or other["category"] != category or other["model"] != model:
                 continue

@@ -90,7 +90,7 @@ def model_input(settings, body):
     return {**body, "base_url": supplier["base_url"], "api_key": "", "reuse": ""}
 
 
-def update(settings, body, delete=False):
+def update(settings, body, delete=False, *, admin=False):
     if any(not isinstance(value, str) for value in body.values()):
         raise Fail(400, "请检查供应商配置。")
     vendors = dict(settings["suppliers"])
@@ -110,7 +110,11 @@ def update(settings, body, delete=False):
         name = channels.clean_name(body.get("name"))
         if any(s["id"] != ident and s["name"] == name for s in vendors.values()) and (not old or name != old["name"]):
             raise Fail(400, "该供应商名称已使用，请换个名称以区分账号。")
-        url = personal.clean_url(body.get("base_url"))
+        # 旧的站点视频接口支持自建服务，文字和图片仍须使用公网 HTTPS。
+        if admin and all(m["category"] == "video" for m in linked):
+            url = channels.clean_url(body.get("base_url"))
+        else:
+            url = personal.clean_url(body.get("base_url"))
         moved = old and url != old["base_url"]
         key = channels.clean_key(body.get("api_key"), not old or moved)
         if key and (not key.isascii() or not key.isprintable()):

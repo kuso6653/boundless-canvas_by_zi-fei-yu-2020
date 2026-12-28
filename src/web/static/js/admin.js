@@ -1,8 +1,12 @@
 "use strict";
-// 管理页：概况、视频接口、出片方式、大家的任务。
-let timer = 0, misses = 0, channels = null, channelsAt = -Infinity, members = null, membersAt = -Infinity;
+// 管理页：概况、共享供应商、接口权限、大家的任务。
+let timer = 0, misses = 0, shared = null, directoryAt = -Infinity, members = null, membersAt = -Infinity;
 let show = "all", owner = "", page = 1, tasks = null, tasksTicket = 0;
-const checks = {};          // 这个页面里刚测的，没有就用服务器记着的上一次
+let directoryTicket = 0;
+const directory = modelDirectory({
+  site: true, data: () => shared, refresh: loadDirectory,
+  invalidate() { directoryTicket++; }
+});
 
 function say(text) {        // 哪里出错都显示在最上面这一处
   const node = $("problem");
@@ -38,14 +42,14 @@ async function poll() {
     state = first || await read("/api/state?summary=1");
     stateAt = performance.now();
     if (first) {
-      channels = first.admin_channels;
+      shared = first.admin_directory;
       members = first.directory.users.filter((u) => !u.admin);
       tasks = first.tasks;
-      channelsAt = membersAt = stateAt;
-      drawChannels();
+      directoryAt = membersAt = stateAt;
+      directory.draw();
     } else {
       await loadTasks();
-      if (!channels || performance.now() - channelsAt > 20000) { await loadChannels(); channelsAt = performance.now(); }
+      if (!directory.busy && (!shared || performance.now() - directoryAt > 20000)) { await loadDirectory(); directoryAt = performance.now(); }
       if (performance.now() - membersAt > 15000) { members = (await read("/api/admin/users")).users.filter((u) => !u.admin); membersAt = performance.now(); }
     }
     misses = 0;
@@ -57,7 +61,7 @@ async function poll() {
 
 function render() {
   const personal = state?.access.personal_enabled;
-  const note = misses > 1 ? "连不上服务，正在重试。" : state && channels && !channels.some((c) => c.enabled) ?
+  const note = misses > 1 ? "连不上服务，正在重试。" : state && shared && !shared.models.some((c) => c.enabled && c.category === "video") ?
     (personal ? "尚未启用共享视频接口，用户可使用个人接口。" : "请添加共享视频接口并授权，或允许用户自配接口。") : "";
   $("offline").hidden = !note;
   $("offline").textContent = note;
@@ -101,9 +105,9 @@ function press(text, action, ask) {
 
 function drawStats() {
   if (!tasks) return;
-  const on = (channels || []).filter((c) => c.enabled).length, online = (members || []).filter((f) => !f.disabled && Date.now() / 1000 - (f.seen || 0) < 75).length;
+  const on = (shared?.models || []).filter((c) => c.enabled).length, online = (members || []).filter((f) => !f.disabled && Date.now() / 1000 - (f.seen || 0) < 75).length;
   const rows = [["正在做", tasks.running, ""], ["今天做好", tasks.today.done, `共提交 ${tasks.today.total} 条`],
-    ["今天没做成", tasks.today.failed, ""], ["启用的接口", on, `共 ${(channels || []).length} 个`], ["用户在线", online, `共 ${(members || []).length} 人`]];
+    ["今天没做成", tasks.today.failed, ""], ["已启用模型", on, `共 ${shared?.models.length || 0} 个`], ["用户在线", online, `共 ${(members || []).length} 人`]];
   repaint($("stats"), rows, () => rows.map(([name, value, more]) => el("div", {}, el("dt", { textContent: name }), el("dd", {}, String(value), el("small", { textContent: more })))));
 }
 
@@ -186,143 +190,16 @@ $("job-owner").addEventListener("change", (e) => { owner = e.target.value; page 
 $("task-prev").addEventListener("click", () => { page = tasks.page - 1; reloadTasks(); });
 $("task-next").addEventListener("click", () => { page = tasks.page + 1; reloadTasks(); });
 
-// ---------- 视频接口 ----------
-
-async function loadChannels() {
-  channels = (await read("/api/admin/channels")).channels;
-  drawChannels();
+async function loadDirectory() {
+  const ticket = ++directoryTicket;
+  const next = await read("/api/admin/directory");
+  if (ticket !== directoryTicket) return;
+  if (JSON.stringify(next) !== JSON.stringify(shared)) {
+    shared = next;
+    directory.draw();
+  }
+  render();
 }
-
-async function check(id) {
-  checks[id] = { detail: "正在测试…" };
-  drawChannels();
-  try {
-    checks[id] = await send(`/api/admin/channels/${id}/test`);
-    const row = (channels || []).find((c) => c.id === id);
-    if (row && checks[id].balance != null) row.balance = checks[id].balance;
-  } catch (e) { checks[id] = { ok: false, detail: e.message }; }
-  drawChannels();
-  drawStats();
-}
-
-function channelRow(c) {
-  const flip = el("input", { type: "checkbox", checked: c.enabled, ariaLabel: `启用 ${c.name}` });
-  flip.setAttribute("role", "switch");
-  flip.addEventListener("change", async () => {
-    say("");
-    flip.disabled = true;
-    try { await send(`/api/admin/channels/${c.id}`, { enabled: flip.checked }); } catch (e) { say(e.message); }
-    await loadChannels().catch((e) => say(e.message));
-    poll();
-  });
-  const got = checks[c.id] || c.checked, line = el("p", { className: "check-line", textContent: got?.detail || "还没测过" });
-  if (c.checked) line.title = `${day(c.checked.at * 1000)} 测的`;
-  if (typeof got?.ok === "boolean") line.dataset.ok = got.ok ? "yes" : "no";
-  return el("article", { className: c.enabled ? "" : "off" },
-    el("div", {}, el("strong", { textContent: c.name, title: c.name }), el("small", { textContent: new URL(c.base_url).host, title: c.base_url })),
-    el("div", {}, el("span", { className: "model", textContent: c.model || "没有填模型" }),
-      el("small", { textContent: [`密钥 ${c.api_key}`, c.balance != null && `余额 ${c.balance}`].filter(Boolean).join("，") })),
-    el("span", { className: "sub", textContent: c.learned ? `约 ${span(c.typical_s)}` : "还没有记录" }), line,
-    el("label", { className: "switch" }, flip),
-    el("div", { className: "acts" }, press("测试", () => check(c.id)), press("修改", () => openSheet(c)),
-      press("删除", async () => { await send(`/api/admin/channels/${c.id}/delete`); await loadChannels(); }, "删除接口？")));
-}
-
-function drawChannels() {
-  repaint($("channel-list"), [channels, checks], () => (channels.length ? [
-    el("div", { className: "head" }, ...["名称", "模型", "平时一条", "连接", "启用", ""].map((t) => el("span", { textContent: t }))), ...channels.map(channelRow),
-  ] : [el("div", { className: "empty" }, el("strong", { textContent: "还没有接口" }), "点「添加接口」，填服务商给的地址和密钥。")]));
-}
-
-// ---------- 添加和修改 ----------
-
-const sheet = $("channel-sheet"), form = $("channel-form"), f = form.elements;
-let editing = null, found = [], looked = "", looking = 0;
-
-function sheetSay(text) { $("sheet-problem").textContent = text || ""; $("sheet-problem").hidden = !text; }
-
-function dressSheet() {
-  const gateway = f.kind.value === "gateway", list = gateway && found.length > 0;
-  $("model-pick").hidden = !list;
-  $("model-type").hidden = list;
-  const native = videoProtocol(f.kind.value);
-  f.model.placeholder = native?.example || (gateway ? "服务商提供的模型 ID" : "可以不填");
-  if (native) $("url-note").textContent = native.note;
-  const m = list && found.find((x) => x.id === f.model_pick.value);
-  $("model-note").textContent = m ? `能做 ${m.min_s === m.max_s ? m.min_s : `${m.min_s} 到 ${m.max_s}`} 秒，${m.resolutions.join("、")}，${m.refs ? "可以放参考图" : "不能放参考图"}。按对方的价格扣费。` : "";
-}
-
-async function look() {       // 填完地址就去问有哪些模型，不用手打
-  const url = f.base_url.value.trim();
-  if (videoProtocol(f.kind.value) || !url || url === looked) return;
-  const turn = ++looking, want = f.model.value || (editing && editing.model);
-  looked = url;
-  $("url-note").textContent = "正在看这个地址有哪些模型…";
-  let got = { models: [] }, note = "";
-  try {
-    got = await send("/api/admin/models", { base_url: url });
-    note = got.models.length ? `找到 ${got.models.length} 个能用图片出视频的模型。` : "没有读到模型列表，模型名要自己填。";
-  } catch (e) { note = e.message; }
-  if (turn !== looking) return;
-  found = got.models;
-  $("url-note").textContent = note;
-  if (got.models.length && !editing && f.kind.value !== "simple") f.kind.value = "gateway";
-  if (want && found.length && !found.some((m) => m.id === want)) found = [{ id: want, label: want, min_s: "?", max_s: "?", resolutions: [], refs: false, gone: true }, ...found];
-  f.model_pick.replaceChildren(...found.map((m) => el("option", { value: m.id, textContent: m.gone ? `${m.id}（对方没有这个模型）` : m.label === m.id ? m.id : `${m.label}（${m.id}）` })));
-  if (found.length) f.model_pick.value = want || (found.find((m) => m.id === "minimax-h3-time") || found[0]).id;
-  dressSheet();
-}
-
-function openSheet(c) {
-  editing = c || null;
-  found = [];
-  looked = "";
-  form.reset();
-  sheetSay("");
-  $("url-note").textContent = "";
-  $("sheet-title").textContent = c ? "修改接口" : "添加接口";
-  $("key-note").textContent = c ? `现在用的是 ${c.api_key}，留空就不改。换网站时要重新填。` : "";
-  if (c) for (const key of ["base_url", "kind", "model", "name", "auth", "price", "currency"]) f[key].value = c[key];
-  dressSheet();
-  sheet.showModal();
-  if (c && c.kind === "gateway") look();
-}
-
-$("channel-add").addEventListener("click", () => openSheet());
-$("sheet-close").addEventListener("click", () => sheet.close());
-sheet.addEventListener("pointerdown", (e) => { if (e.target === sheet) sheet.close(); });
-f.base_url.addEventListener("change", look);
-f.kind.addEventListener("change", () => {
-  looking++;
-  looked = "";
-  found = [];
-  $("url-note").textContent = "";
-  dressSheet();
-  if (f.kind.value === "gateway") look();
-});
-f.model_pick.addEventListener("change", dressSheet);
-form.addEventListener("submit", async (event) => {
-  event.preventDefault();
-  const list = !$("model-pick").hidden, body = { base_url: f.base_url.value.trim(), kind: f.kind.value, model: list ? f.model_pick.value : f.model.value.trim(), auth: f.auth.value };
-  body.price = f.price.value.trim();
-  body.currency = f.currency.value;
-  body.name = f.name.value.trim() || (list && found.find((m) => m.id === body.model)?.label.slice(0, 40)) || "";
-  if (f.api_key.value.trim()) body.api_key = f.api_key.value.trim();
-  const wrong = !body.base_url ? [f.base_url, "请填写地址。"] : !editing && !body.api_key ? [f.api_key, "请填写密钥。"] : !body.name ? [f.name, "请起个名字。"] : null;
-  for (const node of [f.base_url, f.api_key, f.name]) node.setAttribute("aria-invalid", String(!!wrong && wrong[0] === node));
-  if (wrong) { sheetSay(wrong[1]); wrong[0].focus(); return; }
-  sheetSay("");
-  $("sheet-save").disabled = true;
-  try {
-    const saved = await send(editing ? `/api/admin/channels/${editing.id}` : "/api/admin/channels", body);
-    f.api_key.value = "";
-    sheet.close();
-    await loadChannels();
-    check(saved.id);
-    poll();
-  } catch (e) { sheetSay(e.message); }
-  $("sheet-save").disabled = false;
-});
 
 // ---------- 其他 ----------
 

@@ -173,6 +173,8 @@ def web_page(name, initial=None):
     html = (WEB / name).read_text(encoding="utf-8")
     if "<!-- creative-tools -->" in html:
         html = html.replace("<!-- creative-tools -->", (WEB / "creative-tools.html").read_text(encoding="utf-8"))
+    if "<!-- model-dialogs -->" in html:
+        html = html.replace("<!-- model-dialogs -->", (WEB / "model-dialogs.html").read_text(encoding="utf-8"))
     html = _ASSET.sub(versioned, html)
     if initial is not None:
         # 只在已鉴权的 no-store 页面附带首屏数据，用户输入不能结束 JSON 标签。

@@ -347,7 +347,7 @@ class Channels:
     SEALED = "enc:"
 
     def __init__(self, path, cipher=None):
-        self.path, self._lock, self.cipher = Path(path), threading.Lock(), cipher
+        self.path, self._lock, self.cipher = Path(path), threading.RLock(), cipher
         self.rows = []
         if not self.path.exists():
             return
@@ -369,13 +369,15 @@ class Channels:
         if plain and self.cipher:       # 旧版本明文保存的密钥，读到就加密
             self._save()
 
+    def sealed(self, rows):
+        if not self.cipher:
+            return rows
+        return [{**r, "api_key": self.SEALED + self.cipher.encrypt(r["api_key"].encode()).decode()}
+                 if r.get("api_key") else r for r in rows]
+
     def _save(self):
         self.path.parent.mkdir(parents=True, exist_ok=True)
-        rows = self.rows
-        if self.cipher:
-            rows = [{**r, "api_key": self.SEALED + self.cipher.encrypt(r["api_key"].encode()).decode()}
-                    if r.get("api_key") else r for r in rows]
-        write_json(self.path, rows)
+        write_json(self.path, self.sealed(self.rows))
         try:
             os.chmod(self.path, 0o600)
         except OSError:
@@ -493,6 +495,8 @@ class Channels:
                     for key in ("resolutions", "ratios", "min_s", "max_s", "max_refs"):
                         row.pop(key, None)
                     video.configure(row)
+                if (row["base_url"], row["api_key"]) != (old["base_url"], old["api_key"]):
+                    row.pop("credential", None)
                 if row != old:
                     row["revision"] = os.urandom(12).hex()
                 self.rows[i] = row

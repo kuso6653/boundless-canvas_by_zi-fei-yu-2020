@@ -1,5 +1,5 @@
 main { margin:auto; max-width:1216px; padding:28px var(--gutter) 56px; font-variant-numeric:tabular-nums }
-.row,.actions, #filters { display:flex; gap:12px; align-items:center; justify-content:space-between }
+.row, #filters { display:flex; gap:12px; align-items:center; justify-content:space-between }
 h1 { font-size:clamp(24px,3vw,34px); letter-spacing:-.04em }
 h2 { font-size:20px }
 section,dialog { background:var(--panel); border-radius:var(--r-l); box-shadow:var(--shade-s); color:var(--ink) }
@@ -12,11 +12,9 @@ section footer a:hover { text-decoration:underline }
 p,small,.empty { font-size:13px; color:var(--soft); line-height:1.65; margin-top:5px }
 small { display:block; overflow-wrap:anywhere }
 #problem { margin:14px 0; padding:12px; background:var(--light-wash); border-radius:12px }
-.connection,.entry { border-top:1px solid var(--line); display:grid; gap:16px; align-items:center; padding:18px 24px; font-size:14px; overflow-wrap:anywhere }
-.connection { grid-template-columns:auto 1.2fr 1fr auto }
+.entry { border-top:1px solid var(--line); display:grid; gap:16px; align-items:center; padding:18px 24px; font-size:14px; overflow-wrap:anywhere }
 .entry { grid-template-columns:.8fr 1.4fr 1.3fr 1fr 1.1fr 84px }
-.entry:hover,.connection:hover { background:color-mix(in srgb,var(--paper) 55%,transparent) }
-.actions { gap:2px; justify-content:end }
+.entry:hover { background:color-mix(in srgb,var(--paper) 55%,transparent) }
 .status,.type { padding:5px 9px; border-radius:8px; font-size:13px; font-weight:600; display:inline-block; background:var(--well); white-space:nowrap }
 .image,.unknown,.reserved { background:var(--note); color:var(--on-note) }
 .text,.done { background:var(--sky); color:var(--on-sky) }
@@ -37,27 +35,18 @@ dialog form,dialog label { display:grid; gap:12px; font-size:14px }
 dialog label { gap:5px; flex:1; min-width:0 }
 dialog footer { border-top:1px solid var(--line); padding-top:16px }
 dialog header button { font-size:22px }
-dialog .pair { display:grid; grid-template-columns:1fr 1fr; gap:14px }
-#discover { align-self:end }
-#tools { justify-content:start; flex-wrap:wrap }
-#tools label { display:flex; flex:none; align-items:center; gap:6px }
-#tools:empty { display:none }
-#tools input { accent-color:var(--ring) }
 @media(max-width:820px) {
   .bar { position:static; height:auto; flex-wrap:wrap; padding:14px }
   .brand { margin-right:auto }
   .tabs { order:3; width:100%; margin:0 }
   .tabs a { flex:1; text-align:center; white-space:nowrap; padding:6px 3px }
   main { padding:12px 14px 34px }
-  section header,section footer,.entry,.connection,#totals,#filters,.empty { padding:16px }
+  section header,section footer,.entry,#totals,#filters,.empty { padding:16px }
   #limits { margin:0 16px }
-  .connection { grid-template-columns:auto 1fr 1fr; gap:10px }
-  .actions { grid-column:1/-1 }
   .entry { grid-template-columns:1fr 1fr; gap:12px }
   .main,.calm { padding:0 12px; font-size:14px }
   .quiet { padding:0 6px }
   dialog { padding:18px }
-  dialog .pair { grid-template-columns:repeat(2,minmax(0,1fr)) }
   #filters :is(input,select) { min-width:120px }
   section footer { font-size:13px }
 }

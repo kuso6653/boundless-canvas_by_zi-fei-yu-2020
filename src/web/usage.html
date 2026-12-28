@@ -21,12 +21,7 @@
 <main>
   <div class="row"><h1 id="heading">我的用量与费用</h1><a class="calm" id="back" href="/my-config">返回配置</a></div>
   <p id="problem" class="problem" hidden role="alert"></p>
-  <section id="connections" hidden>
-    <header class="row"><div><h2>共享模型</h2><p>在用户管理中分别授权文字、图片和视频。视频接口在管理概览中配置。</p></div>
-      <button id="create" class="main">＋ 添加模型</button></header>
-    <div id="shared-list"></div>
-    <footer class="row"><a href="/admin/users">用户授权与额度 →</a><a href="/admin#channel-title">视频接口 →</a></footer>
-  </section>
+  <p id="connections" hidden><a href="/admin#channel-title">管理共享供应商与模型</a> · <a href="/admin/users">用户授权与额度</a></p>
   <section id="ledger">
     <header class="row"><div><h2>用量明细</h2><p>按北京时间统计。预估按填写的单价计算，实际扣费以服务商账单为准，付款的人可以对照账单登记。</p></div><button class="calm" id="reload">刷新</button></header>
     <p id="limits" hidden></p>
@@ -44,28 +39,6 @@
     <footer class="row"><span id="count"></span><div class="row"><button id="prev" class="quiet">上一页</button><span id="page"></span><button id="next" class="quiet">下一页</button></div></footer>
   </section>
 </main>
-<dialog id="editor" aria-labelledby="title">
-<form id="binding" autocomplete="off">
-  <header class="row"><h2 id="title">添加共享模型</h2><button type="button" class="quiet close" aria-label="关闭">×</button></header>
-  <div class="pair">
-    <label>用途<select name="category"><option value="text">文字</option><option value="image">图片</option></select></label>
-    <label>显示名称<input name="name" maxlength="40" placeholder="例如，分镜助手" required></label>
-    <label>接口协议<select name="protocol"></select></label>
-    <label>鉴权<select name="auth"><option value="bearer">Bearer</option><option value="x-api-key">X-API-Key</option><option value="x-goog-api-key">X-Goog-Api-Key</option></select></label>
-  </div>
-  <label>接口地址<input type="url" name="base_url" required maxlength="300" placeholder="粘贴服务商提供的接口地址"></label>
-  <label>API Key<input type="password" name="api_key" autocomplete="new-password" maxlength="500"></label>
-  <div class="row"><label>模型 ID<input name="model" required list="catalog" placeholder="手填或读取模型目录" maxlength="180"></label>
-    <button type="button" id="discover" class="calm">读取模型</button></div>
-  <datalist id="catalog"></datalist>
-  <p id="hint"></p>
-  <div class="row" id="tools"></div>
-  <div class="pair"><label><span id="unit">预估单价</span><input inputmode="decimal" name="price" maxlength="15" placeholder="留空为未知"></label>
-    <label>币种<select name="currency"><option>CNY</option><option>USD</option></select></label></div>
-  <p class="problem" role="alert" hidden></p>
-  <footer class="row"><p>密钥加密保存，仅授权用户可调用。新增后设为该类共享默认模型。</p><button class="main" type="submit">保存模型</button></footer>
-</form>
-</dialog>
 <dialog id="audit" aria-labelledby="audit-title">
   <form id="verify">
     <header class="row"><h2 id="audit-title">核实费用</h2><button type="button" class="quiet close" aria-label="关闭">×</button></header>

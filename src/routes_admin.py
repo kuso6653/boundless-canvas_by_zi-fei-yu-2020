@@ -16,6 +16,39 @@ log = logging.getLogger("h3")
 def register(app, ctx, batches):
     studio = ctx.studio
 
+    @app.get("/api/admin/directory")
+    def directory(user=Depends(ctx.staff)):
+        with studio.cond:
+            return studio.shared_models.listing()
+
+    @app.post("/api/admin/suppliers/{action}")
+    async def supplier(action: str, request: Request, user=Depends(ctx.host)):
+        if action not in ("save", "delete"):
+            raise Fail(400, "不支持此操作。")
+        body = await read_body(request, 8192)
+        with studio.cond:
+            return studio.shared_models.supplier(body, action == "delete", studio.jobs.values())
+
+    @app.post("/api/admin/directory/{action}")
+    async def directory_change(action: str, request: Request, user=Depends(ctx.host)):
+        body = await read_body(request, 8192)
+        with studio.cond:
+            row = studio.shared_models.configure(action, body, studio.jobs.values())
+        if action == "catalog":
+            http = studio.http if row["category"] == "video" else studio.personal_http
+            found = await ctx.slots.run(user, providers.catalog, row, http)
+            return {"models": list(found)[:2000]}
+        if action != "test":
+            return row
+        if row.get("category") in ("text", "image"):
+            found = await ctx.slots.run(user, providers.catalog, row, studio.personal_http)
+            if row["model"] in found:
+                return {"ok": True, "detail": "目录已匹配，未提交生成请求。"}
+            return {"ok": None, "detail": "目录未列出该模型，请核对模型 ID 和权限。"}
+        result = await ctx.slots.run(user, channels.probe, row, studio.http)
+        studio.channels.note_check(row, result)
+        return result
+
     @app.get("/api/admin/channels")
     def channel_list(user=Depends(ctx.staff)):
         return {"channels": studio.channels.admin()}

@@ -66,6 +66,7 @@ def register(app, ctx):
             return web_page("users.html", {"me": ctx.identity(request, user), "directory": ctx.directory()})
         live = ctx.live_state(request, user, summary=True)
         live["directory"] = ctx.directory()
-        live["admin_channels"] = studio.channels.admin()
+        with studio.cond:
+            live["admin_directory"] = studio.shared_models.listing()
         live["tasks"] = studio.listing(user)
         return web_page("admin.html", live)
