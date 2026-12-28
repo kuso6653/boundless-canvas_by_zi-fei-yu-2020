@@ -42,9 +42,7 @@ def register(app, ctx, batches):
             return row
         if row.get("category") in ("text", "image"):
             found = await ctx.slots.run(user, providers.catalog, row, studio.personal_http)
-            if row["model"] in found:
-                return {"ok": True, "detail": "目录已匹配，未提交生成请求。"}
-            return {"ok": None, "detail": "目录未列出该模型，请核对模型 ID 和权限。"}
+            return channels.catalog_check(row["model"] in found)
         result = await ctx.slots.run(user, channels.probe, row, studio.http)
         studio.channels.note_check(row, result)
         return result

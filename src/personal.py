@@ -135,7 +135,7 @@ def candidate(body, old):
 def verify(row, http):
     try:
         result = channels.probe(row, http)
-        if not result["ok"]:
+        if result["ok"] is False or result.get("catalog") == "unlisted":
             return {"ok": False, "detail": "密钥未通过验证，请检查密钥和鉴权方式。" if result.get("status") in (401, 403)
                     else "验证未通过，请检查网关地址、密钥和模型。"}
         known = channels.models(row["base_url"], http)

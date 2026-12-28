@@ -310,6 +310,49 @@ def test_probe_tells_the_truth():
     assert not ask(http_error(SITE, 404, b"nope"), kind="simple")["ok"]
     assert not ask(Reply(200, b"<html></html>", "text/html"), kind="simple")["ok"]
 
+@pytest.mark.parametrize("code, data, ok, catalog, detail", [
+    (200, {"data": [{"id": "grok-imagine-video-1.5"}]}, True, "matched", "目录已匹配"),
+    (200, ["grok-imagine-video-1.5"], True, "matched", "目录已匹配"),
+    (200, {"models": ["other"]}, None, "unlisted", "未列出"),
+    (200, {"data": []}, None, "unlisted", "未列出"),
+    (200, {}, None, "unavailable", "未识别"),
+    (404, {}, None, "unavailable", "404"),
+    (405, {}, None, "unavailable", "405"),
+    (401, {}, False, None, "密钥"),
+    (403, {}, False, None, "权限"),
+    (429, {}, False, None, "限制"),
+    (503, {}, False, None, "503"),
+])
+def test_video_catalog_status(code, data, ok, catalog, detail):
+    def respond(req, timeout):
+        assert req.get_method() == "GET" and req.full_url == SITE + "/v1/models"
+        return Reply(code, data)
+
+    for kind in ("grok", "videos-json"):
+        row = dict(base_url=SITE, kind=kind, model="grok-imagine-video-1.5", api_key=KEY)
+        result = channels.probe(row, channels.Http(respond))
+        assert result["ok"] is ok and result.get("catalog") == catalog
+        assert result["status"] == code and detail in result["detail"]
+
+
+def test_generation_evidence_is_bound_to_connection(world):
+    w, admin, cid = setup(world, Gate())
+    store = w.studio.channels
+    used = store.get(cid)
+    store.learn(cid, None, used=used)
+    assert store.get(cid)["last_success"] > 0 and not store.get(cid).get("learned")
+    store.learn(cid, 22, used=used)
+    store.note_check(used, channels.catalog_check(False))
+    saved = store.get(cid)
+    assert saved["checked"]["catalog"] == "unlisted" and saved["last_success"]
+    assert saved["learned"] and saved["typical_s"] == 22
+    store.update(cid, {"name": "改名"})
+    assert store.get(cid)["last_success"] == saved["last_success"]
+    store.update(cid, {"api_key": "different-key"})
+    store.learn(cid, 40, used=used)
+    assert not {"checked", "learned", "last_success"}.intersection(store.get(cid))
+
+
 def test_last_check_is_remembered(world):
     w, admin, cid = setup(world, Gate())
     path = f"/api/admin/channels/{cid}"

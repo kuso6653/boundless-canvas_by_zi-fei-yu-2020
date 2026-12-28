@@ -28,6 +28,35 @@ function modelDirectory({ site = false, data, rows, refresh, invalidate }) {
     $(id).textContent = message;
     $(id).hidden = !message;
   }
+  function diagnostics(item) {
+    const result = checks.get(item.id);
+    const got = result?.revision === item.revision ? result : item.checked;
+    const line = el("div", { className: "check-line", role: "status" });
+    const video = item.category === "video";
+    const generated = video && (item.last_success || item.learned);
+    const add = (text, tone = "") => {
+      const part = el("span", { textContent: text });
+      if (tone) part.dataset.tone = tone;
+      line.append(part);
+      return part;
+    };
+    // 旧版未区分目录缺失与模型未列出，不能凭旧结果推断具体原因。
+    const legacy = got?.ok === null && !got.catalog;
+    const detail = legacy ? "上次未能确认模型，请重新测试。" : got?.detail || "尚未测试";
+    const tone = got?.ok === false ? "bad" : got?.catalog === "unavailable" || got?.ok === null ? "warn" :
+      got?.ok === true ? "good" : "";
+    const test = add(detail, tone);
+    if (got?.at) test.title = "上次测试 " + day(got.at * 1000);
+    if (generated) {
+      add(item.last_success ? "上次生成成功 · " + day(item.last_success * 1000) : "曾成功生成视频", "good");
+    } else if (got?.catalog === "unlisted") {
+      add("可尝试生成，费用以服务商为准。");
+    } else if (video && got?.catalog === "matched") {
+      add("尚无成功出片记录");
+    }
+    return line;
+  }
+
   function draw() {
     const canEdit = site || state.access.personal;
     const all = site ? data().models : rows();
@@ -91,6 +120,7 @@ function modelDirectory({ site = false, data, rows, refresh, invalidate }) {
         if (site) {
           const test = button("测试", () => checkModel(item), "quiet");
           test.ariaLabel = "测试 " + titleOf(item);
+          test.title = "仅检查接口，不提交生成任务";
           test.disabled = !!checks.get(item.id)?.pending;
           tools.append(test);
         }
@@ -111,14 +141,9 @@ function modelDirectory({ site = false, data, rows, refresh, invalidate }) {
           tools.append(el("label", { className: "switch" }, toggle, item.enabled ? "已启用" : "已停用"));
           if (item.category === "video") {
             if (item.balance != null && !item.checked?.detail?.includes("余额")) facts.push("余额 " + item.balance);
-            facts.push(item.learned ? "平时约 " + span(item.typical_s) : "暂无耗时记录");
+            if (item.learned) facts.push("平时约 " + span(item.typical_s));
           }
-          const result = checks.get(item.id);
-          const got = result?.revision === item.revision ? result : item.checked;
-          const line = el("p", { className: "check-line", textContent: got?.detail || "尚未测试" });
-          if (got?.at) line.title = day(got.at * 1000) + " 测试";
-          if (typeof got?.ok === "boolean") line.dataset.ok = got.ok ? "yes" : "no";
-          extra.push(line);
+          extra.push(diagnostics(item));
         }
         const note = facts.filter(Boolean).join(" · ");
         block.append(el("div", { className: "binding" },

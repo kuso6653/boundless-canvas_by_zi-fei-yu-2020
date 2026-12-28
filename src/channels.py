@@ -340,6 +340,10 @@ class Prefs:
             return data
 
 
+def same_connection(row, other):
+    return all(row.get(k) == other.get(k) for k in ("base_url", "kind", "model", "auth", "api_key"))
+
+
 class Channels:
     """存在数据目录的 channels.json。密钥加密后落盘，给网页时打码。"""
 
@@ -487,10 +491,10 @@ class Channels:
                     raise Fail(400, "换了网站，要把密钥重新填一遍。")
                 if set(body) - {"enabled", "name"}:
                     self._complete(row)
-                if (row["model"], root(row)) != (old["model"], root(old)):
-                    row["typical_s"] = 180      # 换了模型，以前的耗时不算数
-                    row.pop("learned", None)
-                if any(row.get(k) != old.get(k) for k in ("base_url", "kind", "model", "auth", "api_key")):
+                if not same_connection(row, old):
+                    row["typical_s"] = 180
+                    for field in ("learned", "last_success", "balance"):
+                        row.pop(field, None)
                     row.pop("checked", None)    # 改过了，以前测的不算数
                     for key in ("resolutions", "ratios", "min_s", "max_s", "max_refs"):
                         row.pop(key, None)
@@ -516,24 +520,28 @@ class Channels:
         """记下最近一次测试。测的时候又改过接口，这次结果就不要了。"""
         with self._lock:
             for row in self.rows:
-                if row["id"] == tested["id"] and all(row.get(k) == tested.get(k) for k in ("base_url", "kind", "model", "auth", "api_key")):
-                    row["checked"] = {"ok": result.get("ok"), "detail": result.get("detail") or "", "at": time.time()}
+                if row["id"] == tested["id"] and same_connection(row, tested):
+                    row["checked"] = {k: result[k] for k in ("ok", "detail", "status", "catalog") if k in result}
+                    row["checked"]["at"] = time.time()
                     for key in ("resolutions", "ratios", "min_s", "max_s", "balance"):
                         if result.get(key) not in (None, []):
                             row[key] = result[key]
                     self._save()
                     return
 
-    def learn(self, channel_id, seconds):
+    def learn(self, channel_id, seconds, *, used=None):
+        """只记录同一连接已保存的成片。重启后取回的成片不参与耗时估算。"""
         with self._lock:
             for row in self.rows:
-                if row["id"] == channel_id and seconds > 0:
-                    # 第一次实测直接采用，不和默认的 180 秒混在一起
+                if row["id"] != channel_id or (used is not None and not same_connection(row, used)):
+                    continue
+                row["last_success"] = time.time()
+                if seconds is not None and seconds > 0:
                     prev = row.get("typical_s") if row.get("learned") else seconds
                     row["typical_s"] = round(prev * 0.7 + seconds * 0.3, 1)
                     row["learned"] = True
-                    self._save()
-                    return
+                self._save()
+                return
 
 
 # ---------- 试一试 ----------
@@ -552,10 +560,10 @@ def models(url, http, fresh=False):
     try:
         code, data = http.request("GET", url + "/api/v1/models", {"Accept": "application/json", "User-Agent": "boundless-canvas"}, timeout=15)
     except ApiFail:
-        return rows
+        return [] if fresh else rows
     got = data.get("data") or data.get("models") if isinstance(data, dict) else data
     if code != 200 or not isinstance(got, list):
-        return rows
+        return [] if fresh else rows
     found = [m for m in got if isinstance(m, dict) and m.get("id")]
     with _known_lock:
         if len(cache) >= 128 and url not in cache:
@@ -580,6 +588,13 @@ def _balance(data):
     return None if isinstance(value, bool) or not isinstance(value, (int, float)) else round(value, 2)
 
 
+def catalog_check(found):
+    """目录查询不能证明生成权限，也不能用缺少条目推断生成会失败。"""
+    if found:
+        return {"ok": True, "status": 200, "catalog": "matched", "detail": "连接成功，目录已匹配。"}
+    return {"ok": None, "status": 200, "catalog": "unlisted", "detail": "连接成功，目录未列出此模型。"}
+
+
 def probe(row, http):
     """不花钱地看地址、密钥和模型对不对。"""
     try:
@@ -587,18 +602,19 @@ def probe(row, http):
             url = video.base(root(row), kind_of(row)) + "/models"
             code, data = http.request("GET", url, headers_for(row), timeout=15)
             if code in (404, 405):
-                return {"ok": None, "status": code, "detail": "目录未验证，请核对模型或接入点 ID。"}
-            bad = _refused(code, data)
+                return {"ok": None, "status": code, "catalog": "unavailable",
+                        "detail": f"服务有响应，无法查询模型目录（HTTP {code}）。请核对接口地址和协议。"}
+            bad = None if code == 200 and isinstance(data, list) else _refused(code, data)
             if bad:
                 return bad
-            entries = data.get("data") or data.get("models") or []
-            found = isinstance(entries, list) and any(
-                (item.get("id") if isinstance(item, dict) else item) == row["model"] for item in entries)
             if code != 200:
                 return {"ok": False, "status": code, "detail": f"读取目录失败（HTTP {code}）。"}
-            if not found:
-                return {"ok": None, "status": code, "detail": "目录未验证，请核对模型或接入点 ID。"}
-            return {"ok": True, "status": code, "detail": "模型目录已匹配，尚未提交视频。"}
+            entries = data.get("data", data.get("models")) if isinstance(data, dict) else data
+            if not isinstance(entries, list):
+                return {"ok": None, "status": code, "catalog": "unavailable",
+                        "detail": "服务有响应，未识别到模型列表。请核对接口地址和协议。"}
+            found = any((item.get("id") if isinstance(item, dict) else item) == row["model"] for item in entries)
+            return catalog_check(found)
         return _probe_gateway(row, http) if kind_of(row) == "gateway" else _probe_simple(row, http)
     except ApiFail as e:
         return {"ok": False, "detail": e.user_message}
@@ -606,7 +622,9 @@ def probe(row, http):
 
 def _refused(code, data):
     if code in (401, 403):
-        return {"ok": False, "status": code, "detail": "地址是通的，但密钥被拒绝了。"}
+        return {"ok": False, "status": code, "detail": "连接成功，访问被拒绝。请检查密钥和权限。"}
+    if code == 429:
+        return {"ok": False, "status": code, "detail": "服务商限制了请求，请稍后再试或检查额度。"}
     if code >= 500:
         return {"ok": False, "status": code, "detail": f"对方服务器出错了（HTTP {code}）。"}
     if not isinstance(data, dict):
@@ -625,11 +643,11 @@ def _probe_gateway(row, http):
     if code != 200:
         return {"ok": False, "status": code, "detail": _detail(data) or f"对方返回了 HTTP {code}。"}
     left = _balance(data)
-    out = {"ok": True, "status": code, "balance": left}
     known = models(row["base_url"], http, True)
-    if known and row.get("model") not in {m["id"] for m in known}:
-        return {**out, "ok": False, "detail": f"密钥没问题，但对方没有「{row.get('model')}」这个模型。"}
     match = next((m for m in known if m["id"] == row.get("model")), None)
+    out = catalog_check(bool(match)) if known else {
+        "ok": None, "status": code, "catalog": "unavailable", "detail": "连接成功，未获取到模型目录。"}
+    out["balance"] = left
     if match:
         out["resolutions"] = match.get("resolutions") or []
         out["ratios"] = match.get("ratios") or []
@@ -637,8 +655,7 @@ def _probe_gateway(row, http):
             out["min_s"] = match["min_duration"]
         if match.get("max_duration"):
             out["max_s"] = match["max_duration"]
-    detail = "密钥和模型都对得上" if known else "密钥没问题，模型列表没读到"
-    return {**out, "detail": detail + (f"，余额还有 {left:g}。" if left is not None else "。")}
+    return out
 
 
 def _probe_simple(row, http):

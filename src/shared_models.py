@@ -76,7 +76,7 @@ class Shared:
                 if item["category"] == "video":
                     if item["enabled"]:
                         enabled.append(item)
-                    for field in ("checked", "balance", "typical_s", "learned"):
+                    for field in ("checked", "balance", "typical_s", "learned", "last_success"):
                         if field in row:
                             item[field] = row[field]
             data["defaults"]["video"] = self.video_default(enabled)
@@ -93,7 +93,7 @@ class Shared:
         fields = ("id", "name", "enabled", "revision", "credential", "kind", "model", "auth", "price", "currency")
         video = {k: row[k] for k in fields if k in row}
         video.update(base_url=url, api_key=settings["credentials"][row["credential"]])
-        if old and all(old.get(k) == video.get(k) for k in ("base_url", "api_key", "model", "kind", "auth")):
+        if old and channels.same_connection(old, video):
             return {**old, **video}
         video["typical_s"] = 180
         channels.Channels._complete(video)

@@ -70,6 +70,9 @@ def test_shared_account_for_all_three_kinds(world):
     ok(admin.post(grant, json={"shared_image": True, "shared": True}))
     assert generate(user, image).status_code == 200
     assert finished(user, submit(user))["channel"] == video["id"]
+    entry = next(m for m in directory(admin)["models"] if m["id"] == video["id"])
+    assert entry["last_success"] > 0 and entry["checked"]["catalog"] == "unlisted"
+    assert "last_success" not in user.get("/api/state").text
     assert gate.orders[-1][0]["model"] == video["model"]
     assert gate.keys[SITE + "/v1/videos"] == "Bearer " + KEY
     for path in ("/api/state", "/api/my-config/state", "/my-config", "/board"):

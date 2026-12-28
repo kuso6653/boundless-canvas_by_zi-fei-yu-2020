@@ -476,8 +476,6 @@ class Studio:
         return f"{source}|{job.resolution or job.tier}|{job.seconds}"
 
     def _learn(self, job, seconds):
-        if not providers.is_personal(job.channel):
-            self.channels.learn(job.channel, seconds)
         key = self._pace(job)
         self.timings[key] = round(self.timings.get(key, seconds) * 0.7 + seconds * 0.3, 1)
         while len(self.timings) > 500:
@@ -704,6 +702,8 @@ class Studio:
                 job.remote = number
                 self._save(job)
 
+        failure = None
+        completed = False
         try:
             row = self._job_channel(job)
             if job.channel_stamp and (not row or channel_stamp(row) != job.channel_stamp):
@@ -732,43 +732,52 @@ class Studio:
             except Exception as e:
                 log.warning("任务 %s 的声音没检测成：%s", job.id, e)
                 peak = None
+            completed = True
+        except channels.Paused:
+            log.info("任务 %s 先放着，重启后接着等", job.id)
+        except Exception as exc:
+            failure = exc
+            part.unlink(missing_ok=True)
+        finally:
+            # 在同一把锁里发布终态、保存任务并更新用量，防止客户端看到尚未落盘的结果。
             with self.cond:
-                job.status, job.finished = "done", time.time()
-                job.took_s = None if live.resumed else round(took, 1)
-                job.actual_seconds = duration
-                job.silent = peak is not None and peak < media.SILENT_PEAK
-                if not live.resumed:
-                    self._learn(job, took)
+                try:
+                    if failure is not None:
+                        e = failure
+                        if live.stop:
+                            log.info("任务 %s 已取消", job.id)
+                            job.status, job.finished = "cancelled", time.time()
+                        elif job.status != "done":
+                            if providers.is_personal(job.channel):
+                                log.warning("个人接口任务 %s 失败，%s", job.id, type(e).__name__)
+                            elif isinstance(e, channels.ApiFail):       # 对方说的原因就够了，不用整段堆栈
+                                log.warning("任务 %s 失败：%s", job.id, e.user_message)
+                            else:
+                                log.error("任务 %s 失败", job.id, exc_info=e)
+                            job.rejected = isinstance(e, channels.Rejected) and not (job.remote and job.channel_stamp and
+                                           channel_stamp(self._job_channel(job) or {}) != job.channel_stamp)
+                            reason = friendly(e)
+                            if providers.is_personal(job.channel):      # 自己的接口自己管，不用找管理员
+                                reason = reason.replace("请管理员", "请")
+                            job.status, job.finished, job.error = "failed", time.time(), reason
+                    elif completed:
+                        job.status, job.finished = "done", time.time()
+                        job.took_s = None if live.resumed else round(took, 1)
+                        job.actual_seconds = duration
+                        job.silent = peak is not None and peak < media.SILENT_PEAK
+                        if not providers.is_personal(job.channel):
+                            self.channels.learn(job.channel, None if live.resumed else took, used=row)
+                        if not live.resumed:
+                            self._learn(job, took)
+                finally:
+                    self.lives.pop(job.id, None)
+                    self._save(job)
+        if job.status == "done":
             log.info("任务 %s 完成，用时 %.1f 秒%s", job.id, took, "，几乎没有声音" if job.silent else "")
             if not providers.is_personal(job.channel):
                 self._maybe_balances()
-        except channels.Paused:
-            log.info("任务 %s 先放着，重启后接着等", job.id)
-        except Exception as e:
-            part.unlink(missing_ok=True)
-            with self.cond:
-                if live.stop:
-                    log.info("任务 %s 已取消", job.id)
-                    job.status, job.finished = "cancelled", time.time()
-                elif job.status != "done":
-                    if providers.is_personal(job.channel):
-                        log.warning("个人接口任务 %s 失败，%s", job.id, type(e).__name__)
-                    elif isinstance(e, channels.ApiFail):       # 对方说的原因就够了，不用整段堆栈
-                        log.warning("任务 %s 失败：%s", job.id, e.user_message)
-                    else:
-                        log.error("任务 %s 失败", job.id, exc_info=e)
-                    job.rejected = isinstance(e, channels.Rejected) and not (job.remote and job.channel_stamp and
-                                   channel_stamp(self._job_channel(job) or {}) != job.channel_stamp)
-                    reason = friendly(e)
-                    if providers.is_personal(job.channel):      # 自己的接口自己管，不用找管理员
-                        reason = reason.replace("请管理员", "请")
-                    job.status, job.finished, job.error = "failed", time.time(), reason
-        finally:
-            with self.cond:
-                self.lives.pop(job.id, None)
-                self._save(job)
-        if job.status == "done" and self.s.backup:
-            threading.Thread(target=self._backup, args=(job, out), daemon=True).start()
+            if self.s.backup:
+                threading.Thread(target=self._backup, args=(job, out), daemon=True).start()
 
     @staticmethod
     def _backup_name(job):
