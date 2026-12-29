@@ -12,7 +12,7 @@
 [![Python 3.12](https://img.shields.io/badge/Python-3.12-3776ab?logo=python&logoColor=white)](#windows-本地预览)
 [![Docker 镜像](https://img.shields.io/badge/Docker-ghcr.io-2496ed?logo=docker&logoColor=white)](#docker-compose)
 
-[快速开始](#快速开始) · [使用指南](#使用指南) · [我的配置](#我的配置) · [管理后台](#管理后台) · [部署指南](deploy/README.md) · [版本发布](https://github.com/zi-fei-yu-2020/boundless-canvas/releases) · [开源协议](#开源协议) · [LINUX DO](https://linux.do)
+[快速开始](#快速开始) · [使用指南](#使用指南) · [我的配置](#我的配置) · [管理后台](#管理后台) · [部署指南](deploy/README.md) · [版本发布](https://github.com/zi-fei-yu-2020/boundless-canvas/releases) · [开源协议](#开源协议)
 
 </div>
 
@@ -423,7 +423,3 @@ python -m pytest tests -q
 - **第三方名称和标志**：FastAI、MiniMax、Grok、Seedance 等归各自权利人所有。
 
 第三方依赖遵循各自的协议。通过接口生成的内容，使用权限以对应服务商的条款为准。
-
-## LINUX DO
-
-感谢 LINUX DO 社区提供的交流空间。欢迎访问 [LINUX DO](https://linux.do)，与开发者交流 AI、开源项目和技术实践。
