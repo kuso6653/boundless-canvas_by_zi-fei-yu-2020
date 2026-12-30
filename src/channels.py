@@ -195,7 +195,7 @@ def clean_url(url):
         parts.port
     except ValueError:
         raise Fail(400, "地址里的端口不对。") from None
-    path = re.sub(r"(/v1(/videos(/generations)?)?)?/*$", "", parts.path.rstrip("/"))
+    path = re.sub(r"(?:/v1)+(?:/videos(?:/generations)?|/media/generations)?$", "", parts.path.rstrip("/"))
     return urllib.parse.urlunsplit((parts.scheme, parts.netloc, path, "", ""))
 
 
@@ -818,7 +818,7 @@ def span(row):
 def look(row, width, height, resolution=""):
     """接口实际会出的比例和分辨率。简易接口返回空。"""
     if row and kind_of(row) in video.NATIVE:
-        if kind_of(row) == "videos-json":
+        if kind_of(row) in ("videos-json", "media-task"):
             return resolution or row["resolutions"][0]
         return resolution or "720p"
     if not row or kind_of(row) != "gateway":
@@ -866,6 +866,8 @@ def _order(row, spec, http):
     if kind in video.NATIVE:
         if spec.get("refs"):
             raise Rejected("当前协议只接受一张首帧，请移除额外参考图。")
+        if video.needs_public_frame(row) and not spec.get("frame_url"):
+            raise Rejected("这个模型需要公网 HTTPS 首帧地址，请配置 CANVAS_PUBLIC_URL 或使用 MiniMax-H3。")
         url, body = video.generate(root(row), row, spec)
     else:
         path, body = (_gateway_order if kind == "gateway" else _simple_order)(row, spec, http)
@@ -882,6 +884,8 @@ def _order(row, spec, http):
             raise ApiFail("提交时连接断了，对方可能已经开始做。请管理员先到对方后台看一眼，再决定要不要重试。") from None
         raise
     if code == 404:
+        if kind == "media-task":
+            raise Rejected("服务商未找到媒体模型，请从最新目录重新选择并检查账号权限。")
         raise Rejected("视频提交路径或模型未匹配，请核对服务商的接口协议与模型 ID。")
     if code in (400, 401, 402, 403, 422, 429):
         detail = _detail(data).lower()
@@ -904,8 +908,13 @@ def run(row, spec, out, on_step, on_phase, http):
         _run(row, spec, out, on_step, on_phase, http)
     except ApiFail as e:        # 有的平台会把密钥写进报错里
         key = row["api_key"]
-        if key and key in e.user_message:
-            raise (Rejected if isinstance(e, Rejected) else ApiFail)(e.user_message.replace(key, masked(key))) from None
+        detail = e.user_message
+        if key:
+            detail = detail.replace(key, masked(key))
+        if spec.get("frame_url"):
+            detail = detail.replace(spec["frame_url"], "[首帧链接]")
+        if detail != e.user_message:
+            raise (Rejected if isinstance(e, Rejected) else ApiFail)(detail) from None
         raise
 
 

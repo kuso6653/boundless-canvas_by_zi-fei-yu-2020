@@ -3,7 +3,7 @@
 // 图片和视频各自保留输入。生成结果、参考图、画布和视频共用素材编号。
 const Pictures = (() => {
   const desk = $("picture-desk"), modal = $("picture-view"), select = $("picture-model");
-  const sources = [], limits = { images: 0, "images-edit": 1, "images-multi": 4, gemini: 4 };
+  const sources = [], limits = { images: 0, "images-edit": 1, "images-multi": 4, gemini: 4, "wan-image": 4 };
   let pendingRefresh = false;
   let gallery = { page: 1, pages: 1, items: [] }, favorites = false, current = null;
   let models = [], signature = "", saving = false, ticket = 0, previewTicket = 0, started = false;

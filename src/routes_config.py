@@ -29,6 +29,13 @@ def register(app, ctx):
             live["models"] = studio.model_view(user, editor=True)
             return live
 
+    @app.post("/api/my-config/suppliers/discover")
+    async def discover(request: Request, user=Depends(ctx.writer)):
+        body = await read_body(request, 8192)
+        with studio.cond:
+            account = providers.discovery_account(suppliers.workspace(model_settings(user)), body)
+        return await ctx.slots.run(user, providers.discover, account, studio.personal_http)
+
     @app.post("/api/my-config/suppliers/{action}")
     async def change_supplier(action: str, request: Request, user=Depends(ctx.writer)):
         if action not in ("save", "delete"):

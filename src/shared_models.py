@@ -90,7 +90,7 @@ class Shared:
         url = settings["suppliers"][row["credential"]]["base_url"]
         if row["protocol"] == "fastai-video" and url not in suppliers.FAST_URLS:
             raise Fail(400, "请确认 FastAI 视频网关地址。")
-        fields = ("id", "name", "enabled", "revision", "credential", "kind", "model", "auth", "price", "currency")
+        fields = ("id", "name", "enabled", "revision", "credential", "kind", "model", "auth", "price", "currency", "automatic")
         video = {k: row[k] for k in fields if k in row}
         video.update(base_url=url, api_key=settings["credentials"][row["credential"]])
         if old and channels.same_connection(old, video):

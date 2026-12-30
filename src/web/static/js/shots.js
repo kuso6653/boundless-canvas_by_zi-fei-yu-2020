@@ -448,7 +448,7 @@ const Shots = (() => {
     if (s !== shot() || board.rev !== plan.revision || dirty || saving) throw new Error("分镜已变化，请重新预览。");
     const id = plan.model || fallback(operation);
     const model = modelRows(operation).find((m) => m.id === id);
-    const max = image ? ({ images: 0, "images-edit": 1, "images-multi": 4, gemini: 4 })[model?.protocol] || 0 : videoRefLimit(id);
+    const max = image ? ({ images: 0, "images-edit": 1, "images-multi": 4, gemini: 4, "wan-image": 4 })[model?.protocol] || 0 : videoRefLimit(id);
     const origin = s.config[operation + "Model"] ? "分镜" : board.settings[operation + "Model"] ? "项目" : "默认配置";
     const refs = el("div", { className: "flow-refs" });
     if (plan.first) refs.append(el("figure", {}, el("img", { src: "/api/assets/" + plan.first, alt: "首帧" }), el("figcaption", {}, "首帧")));

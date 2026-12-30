@@ -28,7 +28,7 @@
 | **模型配置** | 文字、图片和视频分别选择管理员共享接口或个人接口 |
 | **管理后台** | 用户授权、每日额度与预算、用量明细和全站任务 |
 
-视频支持 MiniMax H3 网关、JSON 视频任务、Grok Imagine 和 Seedance 方舟协议。模型能否生成取决于服务商的实际路由和账号权限。
+填写接口地址和密钥，选择模型，系统自动匹配文字、图片和视频的调用方式。支持墨行媒体任务、MiniMax H3 网关、JSON 视频任务、Grok Imagine 和 Seedance 方舟。
 
 录屏中的两段列车视频由 MiniMax H3 Time 生成。
 
@@ -215,25 +215,23 @@ powershell -ExecutionPolicy Bypass -File .\run_local.ps1
 
 ### 添加个人接口
 
-使用演示中的服务时，在「我的配置」中填写服务商提供的站点地址和 API 密钥。
-
-1. 在「我的配置」点「添加供应商」，在弹窗填写名称、公网 HTTPS 地址和密钥。一个供应商下的模型共用这份连接信息。
-2. 保存后在「添加模型」弹窗选择用途和协议，再点「读取模型」或填写模型 ID。以后可以点供应商旁的「＋ 模型」继续添加。MiniMax 和 Grok 都在「视频」中配置。
-3. 在「默认模型」为文字、图片和视频分别选择供应商和模型，切换后自动保存。已提交的任务继续使用原配置。
+1. 在「我的配置」点「添加供应商」，填写公网 HTTPS 地址和 API 密钥。地址末尾可以带 `/v1` 或 `/`，名称留空时使用域名。
+2. 保存后系统自动读取模型。搜索名称或按文字、图片、视频筛选，点选模型并保存。同一账号想再添加模型时，点供应商旁的「＋ 模型」。
+3. 新模型自动成为对应用途的默认项。可以随时在「默认模型」中切换，已提交任务继续使用原配置。
 
 > [!TIP]
-> 部分中转的目录没有列出全部可用模型。例如，使用 Magpie 的 Grok Imagine Video 1.5 时，选择「视频任务 · /v1/videos JSON」，在「常用 ID」点 `grok-imagine-video-1.5`。常用 ID 仅供选填，具体权限以供应商为准。
+> 自动识别只读取目录，保存后复用匹配结果。供应商可能未列出所有模型，遇到这种情况可手填完整 ID，例如 Magpie 的 `grok-imagine-video-1.5`。若模型名称无法判断用途，点选文字、图片或视频。特殊中转可在「高级设置」手动指定协议和鉴权。生成失败后系统不会切换协议重复提交。
 
 ![电脑端我的配置，左侧选择默认模型，右侧按供应商管理文字、图片和视频模型](docs/screenshots/my-config.png)
 
-更换地址时要重新填写密钥。供应商有视频正在生成时，需等任务结束再更换连接。
+编辑供应商时，密钥留空即可沿用现有密钥。只改路径（例如补上 `/v1`）可直接保存。更换域名、端口或协议时，页面会请你确认是否允许新地址使用原密钥。供应商有视频正在生成时，需等任务结束再更换连接。
 
 <details>
 <summary>查看手机端配置</summary>
 
 <p align="center">
   <img src="docs/screenshots/my-config-mobile.png" width="300" alt="手机端我的配置，默认模型下方是供应商列表">
-  <img src="docs/screenshots/add-model-mobile.png" width="300" alt="添加模型弹窗，可选择常用 ID 或读取供应商目录">
+  <img src="docs/screenshots/add-model-mobile.png" width="300" alt="添加模型弹窗，可搜索并按用途筛选模型">
 </p>
 
 </details>
@@ -242,15 +240,18 @@ powershell -ExecutionPolicy Bypass -File .\run_local.ps1
 
 - **文字**支持 Chat Completions、Responses、Anthropic Messages 和 Gemini 原生协议。需要看图时，请确认模型具备视觉能力并勾选。
 - **图片**支持 Images 文生图、单图或多图编辑，以及 Gemini 原生生图。Gemini 使用 `/v1beta/models/{模型ID}:generateContent`，最多可传四张参考图。局部重绘、扩图和去背景需选择支持对应能力的 Images 编辑接口。
-- **视频**按服务商提供的请求格式选择下表中的协议。
+- **视频**默认根据供应商和模型匹配。以下是「高级设置」中可手动指定的协议。
 
 | 协议 | 地址和模型 | 图片输入 |
 |---|---|---|
 | Grok Imagine · xAI | 服务根地址或带 /v1 的地址，填写视频模型 ID | 单张首帧 |
 | Seedance · 方舟 / ModelArk | 区域地址或带 /api/v3 的地址，填写模型 ID 或接入点 ID | 单张首帧 |
+| 媒体任务 · /v1/media/generations | 墨行的 `MiniMax-H3`、`minimax-h3-std`、`minimax-h3-turbo` | 单张首帧，按模型使用内嵌图片或临时链接 |
 | 视频任务 · /v1/videos JSON | 服务根地址或带 /v1 的地址，例 `minimax-h3-time` | 单张首帧，随 JSON 提交 |
 | 视频网关 / FastAI 视频网关 | 兼容素材上传和视频生成的网关 | 首帧，部分模型支持参考图 |
 | 简易视频接口 | 与下方简易协议一致的自建服务 | 首帧和参考图 |
+
+使用墨行时，地址填 `https://www.moxing.pro` 或 `https://www.moxing.pro/v1` 均可。选择 `MiniMax-H3` 可以直接传首帧。Standard 和 Turbo 需要[公网 HTTPS 首帧链接](deploy/README.md#公网首帧)。旧版已添加但提交报错的墨行 H3 模型，点「编辑」重新选择目录中的模型并保存即可。
 
 <details>
 <summary>JSON 视频任务的请求过程</summary>
@@ -269,8 +270,8 @@ JSON 视频任务通过 `POST /v1/videos` 发送 `input_reference` 和 `content`
 
 在「管理 → 共享供应商与模型」中，管理员可以像使用「我的配置」一样管理全站共享模型。
 
-1. 点击「添加供应商」，填写名称、接口地址和密钥。同一供应商下的模型共用这份连接信息。
-2. 点击供应商旁的「＋ 模型」，选择文字、图片或视频及对应协议，读取模型列表或手动填写模型 ID。每个模型都能单独测试、编辑或停用。
+1. 点击「添加供应商」，填写地址和密钥。供应商名称选填。
+2. 在自动读取的目录里选择模型并保存。点「＋ 模型」可继续添加，各模型都能单独测试、编辑或停用。
 3. 在「共享默认模型」中分别选择三类模型，可以来自不同供应商。用户已选的默认模型优先。
 4. 在「用户管理」中按用途授权。普通用户只能使用获授权且已启用的共享模型，看不到共享密钥。
 
@@ -395,7 +396,7 @@ Content-Type: application/json
 |---|---|
 | [`src/`](src/) | 服务端。入口为 `gateway.py`，容器里先经过 `entry.py`，本地预览用 `dev_server.py` |
 | `src/studio.py`、`src/routes_*.py` | 任务处理，以及按用途拆分的网页接口 |
-| `src/suppliers.py`、`src/providers.py` | 个人供应商管理，以及文字和图片协议 |
+| `src/suppliers.py`、`src/model_routes.py`、`src/providers.py` | 供应商管理、模型识别、文字和图片协议 |
 | `src/channels.py`、`src/video_protocols.py` | 视频协议 |
 | `src/boards.py`、`src/board_shots.py`、`src/shot_batches.py` | 画布、分镜和批次 |
 | [`src/web/`](src/web/) | 前端页面，样式和脚本分别位于 `static/css/` 和 `static/js/` |

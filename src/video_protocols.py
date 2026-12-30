@@ -5,7 +5,13 @@ from io import BytesIO
 from pathlib import Path
 from urllib.parse import urlsplit
 
-NATIVE = ("grok", "seedance", "videos-json")
+NATIVE = ("grok", "seedance", "videos-json", "media-task")
+PUBLIC_FRAME_MODELS = {"minimax-h3-std", "minimax-h3-turbo"}
+
+
+def needs_public_frame(row):
+    return row.get("kind") == "media-task" and row.get("model", "").lower() in PUBLIC_FRAME_MODELS
+
 
 
 def configure(row):
@@ -14,7 +20,12 @@ def configure(row):
     if kind not in NATIVE:
         return
     model = row.get("model", "").lower()
-    if kind == "videos-json":
+    if kind == "media-task":
+        if model == "minimax-h3":
+            row.update(min_s=4, max_s=15, resolutions=["768p", "2k"])
+        else:
+            row.update(min_s=2, max_s=15, resolutions=["720p", "480p", "1080p"])
+    elif kind == "videos-json":
         row.update(min_s=1, max_s=15, resolutions=["768p"] if model.startswith("minimax-h3") else ["720p"])
     elif kind == "grok":
         row.update(min_s=1, max_s=15, resolutions=["480p", "720p"])
@@ -30,7 +41,7 @@ def configure(row):
 
 
 def base(root, kind):
-    if kind in ("grok", "videos-json"):
+    if kind in ("grok", "videos-json", "media-task"):
         return root + "/v1"
     root = root.removesuffix("/contents/generations/tasks")
     path = urlsplit(root).path
@@ -40,6 +51,8 @@ def base(root, kind):
 
 
 def task_path(kind):
+    if kind == "media-task":
+        return "/media/tasks"
     return "/contents/generations/tasks" if kind == "seedance" else "/videos"
 
 
@@ -67,9 +80,20 @@ def frame_bytes(kind, path):
 def generate(root, row, spec):
     kind = row["kind"]
     endpoint = base(root, kind) + task_path(kind)
-    first = "data:image/jpeg;base64," + base64.b64encode(frame_bytes(kind, spec["image"])).decode("ascii")
+    if needs_public_frame(row):
+        first = spec["frame_url"]
+    else:
+        first = "data:image/jpeg;base64," + base64.b64encode(frame_bytes(kind, spec["image"])).decode("ascii")
     payload = {"model": row["model"], "duration": spec["seconds"], "resolution": spec.get("resolution") or "720p"}
-    if kind == "videos-json":
+    if kind == "media-task":
+        endpoint = base(root, kind) + "/media/generations"
+        size = spec.get("resolution") or row["resolutions"][0]
+        payload["resolution"] = size.upper() if row["model"].lower() == "minimax-h3" else size.lower()
+        payload["content"] = [{"type": "image_url", "role": "first_frame", "image_url": {"url": first}},
+                              {"type": "text", "text": spec["prompt"]}]
+        if row["model"].lower() != "minimax-h3":
+            payload["ratio"] = "adaptive"
+    elif kind == "videos-json":
         width, height = spec["width"], spec["height"]
         ratio = "16:9" if width > height else "9:16" if height > width else "1:1"
         resolution = spec.get("resolution") or row["resolutions"][0]
@@ -87,7 +111,22 @@ def generate(root, row, spec):
     return endpoint, payload
 
 
+def media_result(data):
+    result = data.get("result")
+    if not isinstance(result, dict):
+        return ""
+    urls = result.get("urls")
+    choices = [result.get("primary_url"), *(urls if isinstance(urls, list) else [])]
+    return next((url for url in choices if isinstance(url, str) and url), "")
+
+
 def normalize(kind, data):
+    if kind == "media-task":
+        task = data.get("task") if isinstance(data.get("task"), dict) else {}
+        content = task.get("content")
+        direct = content.get("url") if isinstance(content, dict) else None
+        return {**data, **task, "task_id": data.get("task_id") or task.get("id"),
+                "video_url": media_result(data) or direct or data.get("video_url")}
     if kind == "videos-json":
         if data.get("fail_reason") and not data.get("error_message"):
             data = {**data, "error_message": data["fail_reason"]}

@@ -1,8 +1,9 @@
 """视频任务：状态、提交、取消、重新取片、删除和媒体文件。"""
 import re
+import time
 
 from fastapi import Depends, Request
-from fastapi.responses import JSONResponse
+from fastapi.responses import FileResponse, JSONResponse
 from starlette.concurrency import run_in_threadpool
 
 import media
@@ -46,7 +47,7 @@ def register(app, ctx):
         job = await run_in_threadpool(studio.submit, user, text.get("prompt", ""), text.get("tier", "standard"),
                                       data, source, int(seconds) if re.fullmatch(r"[0-9]{1,3}", seconds) else 0, refs,
                                       text.get("channel", ""), text.get("resolution", ""), text.get("revision", ""),
-                                      meter_key=usage.request_key(request))
+                                      meter_key=usage.request_key(request), public_origin=ctx.public_origin(request))
         return JSONResponse({"id": job.id}, 202)
 
     @app.post("/api/jobs/{job_id}/cancel")
@@ -67,6 +68,19 @@ def register(app, ctx):
         studio.delete(job, user)
         boards.forget(job.id)
         return {"ok": True}
+
+    @app.api_route("/api/media-frame/{token}.jpg", methods=["GET", "HEAD"])
+    def media_frame(token: str):
+        # 只在本次出片期间提供这一张首帧，随机链接不写入任务文件。
+        if re.fullmatch(r"[A-Za-z0-9_-]{43}", token):
+            with studio.cond:
+                for jid, live in studio.lives.items():
+                    if (live.frame_url.endswith("/" + token + ".jpg") and not live.stop
+                            and time.monotonic() - live.start < 1800):
+                        path = studio.image_path(studio.jobs[jid])
+                        if path.is_file():
+                            return FileResponse(path, media_type="image/jpeg", headers={"Cache-Control": "no-store"})
+        raise Fail(404, "首帧链接已失效。")
 
     @app.get("/api/jobs/{job_id}/image")
     def image(job_id: str, user=Depends(ctx.current)):

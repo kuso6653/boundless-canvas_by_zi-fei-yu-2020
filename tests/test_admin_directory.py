@@ -134,6 +134,34 @@ def test_legacy_models_rotation_default_and_isolation(world):
     assert other["id"] not in w.studio.shared_models.settings["credentials"]
 
 
+def test_shared_supplier_blank_key_and_confirmed_move(world):
+    w = world(stock=False)
+    admin, _, gate, _ = setup(w)
+    w.studio.http = gate.http()
+    save_url = SUPPLIERS + "/save"
+    assert admin.post(save_url, json=dict(name="新供应商", base_url=SITE, api_key="")).status_code == 400
+    s = supplier(admin)
+    video = add_model(admin, s, "video", "videos-json", "sample")
+    image = add_model(admin, s, "image", "images", "custom-2")
+    change(admin, "test", video)
+    ok(admin.post(save_url, json={**s, "base_url": SITE + "/v1", "api_key": ""}))
+    assert w.studio.channels.get(video["id"])["checked"]
+    (s,) = directory(admin)["suppliers"]
+    dest = "https://new.example/proxy/v1"
+    body = {**s, "base_url": dest, "api_key": ""}
+    assert admin.post(save_url, json=body).status_code == 400
+    assert admin.post(save_url, json={**body, "confirm_reuse_url": SITE}).status_code == 400
+    assert w.studio.channels.get(video["id"])["base_url"] == SITE
+    ok(admin.post(save_url, json={**body, "confirm_reuse_url": dest}))
+    data = directory(admin)
+    assert all(m["masked"] == s["masked"] and m["base_url"] == dest[:-3] for m in data["models"])
+    assert data["defaults"]["image"] == image["id"] and data["defaults"]["video"] == video["id"]
+    current = w.studio.channels.get(video["id"])
+    assert current["api_key"] == KEY and "checked" not in current
+    assert current["revision"] != video["revision"]
+    assert not gate.orders
+
+
 def test_personal_and_shared_stores_do_not_mix(world):
     w = world(stock=False)
     admin, user, gate, grant = setup(w)
@@ -173,6 +201,7 @@ def test_shared_inflight_and_legacy_simple(world):
         jid = submit(user, channel=current["id"])
         until(lambda: w.studio.jobs[jid].remote)
         assert admin.post(SUPPLIERS + "/save", json={**other, "api_key": "changed-key"}).status_code == 409
+        assert admin.post(SUPPLIERS + "/save", json={**other, "base_url": SITE + "/new", "api_key": ""}).status_code == 409
         assert admin.post(DIR + "/delete", json=current).status_code == 409
         assert admin.post(DIR + "/toggle", json=current).status_code == 409
         assert w.studio.channels.get(current["id"])["api_key"] == KEY

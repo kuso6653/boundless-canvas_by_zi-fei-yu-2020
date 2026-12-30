@@ -66,6 +66,27 @@ def test_suppliers_multiple_models_accounts_and_restart(world):
     assert editor(restored.client("小明")) == data
 
 
+def test_edit_supplier_address_keeps_key_and_updates_models(world):
+    w = world(stock=False)
+    gate, a = ready(w)
+    assert a.post(SAVE, json=dict(name="新账号", base_url=SITE, api_key="")).status_code == 400
+    s = vendor(a)
+    text = add(a, model(s, "text", "chat", "custom-1"))
+    add(a, model(s))
+    assert a.post(SAVE, json={**s, "base_url": SITE + "/v1/", "api_key": ""}).status_code == 200
+    data = editor(a)
+    assert data["models"][0]["revision"] == text["revision"]
+    s, = data["suppliers"]
+    assert a.post(SAVE, json={**s, "base_url": SITE + "/proxy/v1", "api_key": ""}).status_code == 200
+    data = editor(a)
+    assert all(m["base_url"] == SITE + "/proxy" and m["masked"] == s["masked"] for m in data["models"])
+    assert generate(a, text).status_code == 409
+    current = next(m for m in data["models"] if m["id"] == text["id"])
+    assert generate(a, current).status_code == 200
+    url, headers, _ = gate.requests[-1]
+    assert url == SITE + "/proxy/v1/chat/completions" and headers["Authorization"] == "Bearer " + KEY
+
+
 def test_supplier_security_access_and_deletion(world):
     w = world(stock=False)
     gate, a = ready(w)
@@ -136,6 +157,7 @@ def test_inflight_protection_and_moving_existing_model(world):
         jid = submit(a)
         until(lambda: w.studio.jobs[jid].remote)
         assert a.post(SAVE, json={**original, "api_key": "rotated-key"}).status_code == 409
+        assert a.post(SAVE, json={**original, "base_url": SITE + "/proxy", "api_key": ""}).status_code == 409
         assert a.post(PATH + "/save", json=changes).status_code == 409
     finally:
         release.set()

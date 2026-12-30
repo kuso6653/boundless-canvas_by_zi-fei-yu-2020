@@ -21,6 +21,13 @@ def register(app, ctx, batches):
         with studio.cond:
             return studio.shared_models.listing()
 
+    @app.post("/api/admin/suppliers/discover")
+    async def discover(request: Request, user=Depends(ctx.host)):
+        body = await read_body(request, 8192)
+        with studio.cond, studio.shared_models.directory() as settings:
+            account = providers.discovery_account(settings, body)
+        return await ctx.slots.run(user, providers.discover, account, studio.http)
+
     @app.post("/api/admin/suppliers/{action}")
     async def supplier(action: str, request: Request, user=Depends(ctx.host)):
         if action not in ("save", "delete"):

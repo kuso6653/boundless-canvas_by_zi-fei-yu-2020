@@ -4,6 +4,8 @@ from urllib.parse import urlsplit
 
 import channels
 import personal
+import model_routes
+import video_protocols as video
 from basics import Fail
 
 
@@ -107,16 +109,29 @@ def update(settings, body, delete=False, *, admin=False):
         del vendors[ident]
         del credentials[ident]
     else:
-        name = channels.clean_name(body.get("name"))
-        if any(s["id"] != ident and s["name"] == name for s in vendors.values()) and (not old or name != old["name"]):
-            raise Fail(400, "该供应商名称已使用，请换个名称以区分账号。")
         # 旧的站点视频接口支持自建服务，文字和图片仍须使用公网 HTTPS。
         if admin and all(m["category"] == "video" for m in linked):
             url = channels.clean_url(body.get("base_url"))
         else:
             url = personal.clean_url(body.get("base_url"))
+        name = (body.get("name") or "").strip()
+        names = {s["name"] for s in vendors.values() if s["id"] != ident}
+        if not name:
+            label = (urlsplit(url).hostname or "供应商").removeprefix("www.")[:34]
+            name = label
+            index = 2
+            while name in names:
+                name = f"{label} {index}"
+                index += 1
+        name = channels.clean_name(name)
+        if name in names and (not old or name != old["name"]):
+            raise Fail(400, "该供应商名称已使用，请换个名称以区分账号。")
         moved = old and url != old["base_url"]
-        key = channels.clean_key(body.get("api_key"), not old or moved)
+        key = channels.clean_key(body.get("api_key"), not old)
+        # 跨站沿用旧密钥时，确认必须对应这次提交的地址。修改路径不需要确认。
+        if moved and not key and channels.origin(url) != channels.origin(old["base_url"]):
+            if body.get("confirm_reuse_url") != body["base_url"]:
+                raise Fail(400, "请确认新地址可以使用现有密钥，或填写新密钥。")
         if key and (not key.isascii() or not key.isprintable()):
             raise Fail(400, "密钥格式不正确。")
         ident = ident or uuid.uuid4().hex
@@ -125,11 +140,21 @@ def update(settings, body, delete=False, *, admin=False):
             vendors[ident]["inferred"] = True
         if key:
             credentials[ident] = key
+        if key or moved:
             for row in linked:
+                if moved and row.get("automatic") and channels.origin(url) != channels.origin(old["base_url"]):
+                    route = model_routes.route(url, row["model"], row["category"])
+                    row = {**row, **route}
+                    if row["category"] == "video":
+                        row["kind"] = row["protocol"] if row["protocol"] in video.NATIVE else "gateway"
+                        row.pop("max_refs", None)
+                        video.configure(row)
                 if row["protocol"] == "fastai-video" and url not in FAST_URLS:
                     raise Fail(400, "请先更换 FastAI 视频模型的协议或供应商。")
                 dest = channels.FAST_VIDEO if row["protocol"] == "fastai-video" else url
                 updated = {**row, "base_url": dest, "revision": uuid.uuid4().hex}
+                if dest != row["base_url"]:
+                    updated.pop("checked", None)
                 if dest != row["base_url"] and row["kind"] == "gateway" and row["category"] == "video":
                     updated.pop("capabilities", None)
                     updated.update(resolutions=[], ratios=[], min_s=1, max_s=30)
@@ -137,4 +162,4 @@ def update(settings, body, delete=False, *, admin=False):
     return ident, dict(suppliers=vendors, bindings=bindings, credentials=credentials)
 
 
-FAST_URLS = ("https://www.fastaitoken.com", "https://fastaitoken.com", channels.FAST_VIDEO)
+FAST_URLS = model_routes.FAST

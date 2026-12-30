@@ -17,6 +17,7 @@ import personal
 import providers
 import suppliers
 import usage
+import video_protocols as video
 from basics import BEIJING, Fail, file_words, save_backup, write_json
 from friends import CAPS
 from settings import OLD_TIERS, TIERS
@@ -101,6 +102,7 @@ class Live:
     phase: str = None
     stop: bool = False          # 有人点了取消，正在停
     sealed: bool = False        # 成片已经收下，来不及取消了
+    frame_url: str = ""
     resumed: bool = False       # 接着问或重新取片，耗时不代表平时
 
 
@@ -242,7 +244,7 @@ class Studio:
             self._limits(user, share, channel, attempt)
 
     def submit(self, user, prompt, tier, data=None, source=None, seconds=SECONDS, refs=(), channel="", resolution="", revision="",
-               attempt=None, stamp=None, meter_key=None):
+               attempt=None, stamp=None, meter_key=None, public_origin=""):
         """data 是刚上传的图片内容；source 是已经存好的底图路径，两者给一个。refs 是参考图内容。
         网页明确提交出片方式。旧客户端未选时按账户默认设置。"""
         channel = (channel or "").strip()
@@ -263,6 +265,13 @@ class Studio:
             raise Fail(400, "这个接口不存在，或已经停用。")
         if revision and revision != row.get("revision"):
             raise Fail(409, "接口已变更，请刷新再提交。")
+        frame_url = ""
+        if video.needs_public_frame(row):
+            try:
+                origin = personal.clean_url(self.s.public_url or public_origin)
+            except Fail:
+                raise Fail(400, "该模型需要公网 HTTPS 首帧。请通过公网域名访问、配置 CANVAS_PUBLIC_URL，或改用 MiniMax-H3。") from None
+            frame_url = origin + "/api/media-frame/" + secrets.token_urlsafe(32) + ".jpg"
         if len(refs) > row.get("max_refs", media.REFS_MAX):
             raise Fail(400, "该视频协议只支持一张首帧，请移除额外参考图。")
         if not channels.seconds_ok(row, seconds):
@@ -324,7 +333,7 @@ class Studio:
                         self.usage.finish(job.id, "failed", "未能保存任务，未派发。")
                         raise
                     self.jobs[job.id] = job
-                    self.lives[job.id] = Live(time.monotonic())
+                    self.lives[job.id] = Live(time.monotonic(), frame_url=frame_url)
             except BaseException:
                 for path in (self.image_path(job), self.frame_path(job), *self.ref_paths(job)):
                     path.unlink(missing_ok=True)
@@ -714,6 +723,8 @@ class Studio:
                     "width": job.width, "height": job.height, "seed": job.seed, "seconds": job.seconds,
                     "timeout": channels.TIMEOUT, "stop": lambda: live.stop, "task": job.remote,
                     "on_send": on_send, "on_task": on_task, "paused": lambda: self.stopping}
+            if live.frame_url:
+                spec["frame_url"] = live.frame_url
             if job.resolution:
                 spec["resolution"] = job.resolution
             http = self.personal_http if providers.is_personal(job.channel) else self.http

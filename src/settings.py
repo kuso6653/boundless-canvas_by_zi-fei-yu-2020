@@ -31,6 +31,7 @@ class Settings:
     port: int = 8000
     insecure_cookie: bool = False
     client_ip_header: str = ""
+    public_url: str = ""
 
     def __post_init__(self):
         self.output = self.output or self.data / "outputs"
@@ -45,6 +46,7 @@ class Settings:
         return cls(config=path("H3_CONFIG"), data=path("H3_DATA"), output=path("H3_OUTPUT"), backup=path("H3_BACKUP"),
                    host=env.get("H3_HOST", "127.0.0.1"), port=int(env.get("H3_PORT", 8000)),
                    insecure_cookie=env.get("H3_INSECURE_COOKIE") == "1",
+                   public_url=env.get("CANVAS_PUBLIC_URL", "").strip().rstrip("/"),
                    client_ip_header=env.get("H3_CLIENT_IP_HEADER", "").strip().lower())
 
 

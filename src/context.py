@@ -64,6 +64,15 @@ class Context:
                             samesite="lax", secure=not self.settings.insecure_cookie)
         return response
 
+    def public_origin(self, request):
+        # 只接受同站 HTTPS 来源，反向代理重写 Host 时可由部署配置指定。
+        if self.settings.public_url:
+            return self.settings.public_url
+        origin = request.headers.get("origin", "")
+        if origin.lower() == "https://" + request.headers.get("host", "").lower():
+            return origin
+        return ""
+
     def find(self, job_id, user):
         job = self.studio.jobs.get(job_id)
         if not job or job.deleted or not (user.admin or job.owner == user.name):

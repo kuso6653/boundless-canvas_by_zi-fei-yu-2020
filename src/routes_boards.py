@@ -17,7 +17,7 @@ from shot_batches import Batches
 def register(app, ctx):
     studio, boards = ctx.studio, ctx.boards
 
-    def run_shot_video(board_id, user, body, meter_key):
+    def run_shot_video(board_id, user, body, meter_key, public_origin):
         if not body.get("shot") or body.get("operation") != "video":
             raise Fail(400, "请选择要生成视频的分镜。")
         plan = boards.plan(board_id, user, body)
@@ -28,9 +28,9 @@ def register(app, ctx):
             raise Fail(409, "请重新选择个人视频接口。")
         if len(plan["sources"]) > media.REFS_MAX:
             raise Fail(400, f"视频最多支持 {media.REFS_MAX} 张参考图。")
-        return submit_video(user, body, plan, meter_key=meter_key)
+        return submit_video(user, body, plan, meter_key=meter_key, public_origin=public_origin)
 
-    def submit_video(user, body, plan, attempt=None, stamp=None, meter_key=None):
+    def submit_video(user, body, plan, attempt=None, stamp=None, meter_key=None, public_origin=""):
         channel = body["id"]
         first = boards.asset_path(boards.asset(plan["first"], user)["id"])
         refs = []
@@ -48,7 +48,7 @@ def register(app, ctx):
             raise Fail(409, "分镜已变更，请重新预览。")
         job = studio.submit(user, plan["prompt"], "standard", source=first, seconds=plan["seconds"],
                             refs=refs, channel=channel, revision=body.get("revision", ""), attempt=attempt, stamp=stamp,
-                            meter_key=meter_key)
+                            meter_key=meter_key, public_origin=public_origin)
         return {"id": job.id}
 
     batches = Batches(boards, ctx.generate_content, submit_video)
@@ -110,14 +110,15 @@ def register(app, ctx):
         if not isinstance(key, str):
             raise Fail(400, "请指定计划。")
         if action == "confirm":
-            return await run_in_threadpool(batches.confirm, board_id, user, key)
+            return await run_in_threadpool(batches.confirm, board_id, user, key, ctx.public_origin(request))
         if action == "collect":
             return await run_in_threadpool(batches.collect, board_id, user, key, rev, body.get("adopt") is True)
         return await run_in_threadpool(batches.control, board_id, user, key, action, rev)
 
     @app.post("/api/boards/{board_id}/shot-video")
     async def shot_video(board_id: str, request: Request, user=Depends(ctx.writer)):
-        return await run_in_threadpool(run_shot_video, board_id, user, await read_body(request), usage.request_key(request))
+        return await run_in_threadpool(run_shot_video, board_id, user, await read_body(request),
+                                       usage.request_key(request), ctx.public_origin(request))
 
     @app.post("/api/boards/{board_id}")
     async def save_board(board_id: str, request: Request, user=Depends(ctx.writer)):

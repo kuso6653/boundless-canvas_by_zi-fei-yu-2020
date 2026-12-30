@@ -229,7 +229,7 @@ class Batches:
             return self.view(plan)
 
     def view(self, batch):
-        result = copy.deepcopy({k: v for k, v in batch.items() if k not in ("owner", "args")})
+        result = copy.deepcopy({k: v for k, v in batch.items() if k not in ("owner", "args", "public_origin")})
         for item in result["items"]:
             item.get("model", {}).pop("stamp", None)
             if item["status"] == "waiting":
@@ -251,7 +251,7 @@ class Batches:
                         item["retried"] = True
             return result
 
-    def confirm(self, bid, user, key):
+    def confirm(self, bid, user, key, public_origin=""):
         with self.lock:
             if key in self.rows:
                 return self.view(self.get(bid, user, key))
@@ -262,7 +262,7 @@ class Batches:
             current = self.build(bid, user, plan["args"])
             if any(plan[k] != v for k, v in current.items()):
                 raise Fail(409, "模型、费用或任务范围发生变化，请重新确认。")
-            batch = dict(plan, confirmed=time.time(), expires=time.time() + RUN_TTL)
+            batch = dict(plan, public_origin=public_origin, confirmed=time.time(), expires=time.time() + RUN_TTL)
             for item in batch["items"]:
                 item["attempt"] = secrets.token_hex(12)
             holds = []
@@ -389,7 +389,7 @@ class Batches:
                         item["tail"] = first
                         self.save(batch)
                 result = self.video(user, params, {**plan, **params, "first": first, "seconds": item["seconds"]},
-                                    item["attempt"], item["model"].get("stamp"))
+                                    item["attempt"], item["model"].get("stamp"), public_origin=batch.get("public_origin", ""))
                 update = dict(status="running", job=result["id"])
             else:
                 sent = True
