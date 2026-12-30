@@ -883,6 +883,19 @@ def _order(row, spec, http):
         if e.sent:
             raise ApiFail("提交时连接断了，对方可能已经开始做。请管理员先到对方后台看一眼，再决定要不要重试。") from None
         raise
+    if kind == "media-task" and code in (400, 422):
+        error = data.get("error") if isinstance(data, dict) else None
+        error = error if isinstance(error, dict) else {}
+        field = str(error.get("param") or "")
+        trace = str(error.get("request_id") or "")
+        detail = _detail(data) or "请核对模型和生成参数。"
+        if detail == "请求参数不合法，请检查后重试。":
+            detail = "服务商未说明具体原因。" if not field else ""
+        if re.fullmatch(r"[a-zA-Z_][a-zA-Z0-9_.\[\]-]{0,59}", field):
+            detail += f"请检查字段 {field}。"
+        if re.fullmatch(r"[A-Za-z0-9_-]{6,80}", trace):
+            detail += f"请求编号 {trace}"
+        raise Rejected(f"服务商拒绝了 {row['model']} 的请求（HTTP {code}）。{detail}")
     if code == 404:
         if kind == "media-task":
             raise Rejected("服务商未找到媒体模型，请从最新目录重新选择并检查账号权限。")

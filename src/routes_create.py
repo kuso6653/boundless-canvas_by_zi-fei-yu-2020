@@ -30,7 +30,7 @@ def register(app, ctx):
         sources = body.get("sources", [])
         if (not isinstance(sources, list) or not all(isinstance(i, str) for i in sources)
                 or (sources and category != "image") or len(set(sources)) != len(sources)
-                or len(sources) > providers.IMAGE_LIMITS.get(row["protocol"], 0)):
+                or len(sources) > providers.image_limit(row)):
             raise Fail(400, "请检查参考图数量和接口的编辑能力。")
         ratio = body.get("ratio", "")
         if ratio not in ("", *RATIOS):

@@ -163,7 +163,7 @@ class Batches:
             base["original"] = s["imagePrompt"]
         if not plan["prompt"]:
             raise Fail(400, "请先填写动作或提示词。")
-        limit = model.get("max_refs", media.REFS_MAX) if op == "video" else providers.IMAGE_LIMITS.get(model.get("protocol"), 0)
+        limit = model.get("max_refs", media.REFS_MAX) if op == "video" else providers.image_limit(model)
         check(len(plan["sources"]) <= limit, "参考图数量超过模型支持范围。")
         return dict(base, model=model, prompt=plan["prompt"], sources=plan["sources"], first=plan["first"],
                     status="waiting" if tail and not base["upstream"] else "pending")

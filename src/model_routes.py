@@ -14,7 +14,7 @@ TEXT = re.compile(r"gpt|claude|gemini|deepseek|grok|qwen|kimi|glm|llama|mistral|
 ENDPOINTS = {
     "/media/generations": ("video", "media-task"), "/videos/generations": ("video", "grok"),
     "/videos": ("video", "videos-json"), "/contents/generations/tasks": ("video", "seedance"),
-    "/images/edits": ("image", "images-multi"), "/images/generations": ("image", "images"),
+    "/images/edits": ("image", "images-multi"), "/images/generations": ("image", "images-multi"),
     "/chat/completions": ("text", "chat"), "/responses": ("text", "responses"),
     "/messages": ("text", "messages"),
 }
@@ -94,14 +94,11 @@ def route(url, model, category="", *, meta=None, source=""):
     elif kind == "image":
         if native(url) == "gemini" or source == "gemini":
             protocol = "gemini"
-        elif hint and hint[0] == kind:
-            protocol = hint[1]
         elif host in MOXING and mid.startswith("wan2.7-image"):
             protocol = "wan-image"
-        elif "gpt-image" in mid or "gpt_image" in mid:
-            protocol = "images-multi"
         else:
-            protocol = "images"
+            # Images 的文生图、单图和多图编辑共用一条配置，按实际输入选择端点。
+            protocol = "images-multi"
     elif kind == "text":
         if native(url) in ("messages", "gemini") or source in ("messages", "gemini"):
             protocol = source if source in ("messages", "gemini") else native(url)

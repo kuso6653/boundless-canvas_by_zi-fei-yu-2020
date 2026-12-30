@@ -29,6 +29,14 @@
 .actions { font-size: 14px; gap: 7px; }
 .actions .quiet { display: inline-grid; place-items: center; min-width: 44px; min-height: 36px; padding: 0 6px; }
 .actions .icon { width: 17px; }
+.actions .remove { color: var(--bad); }
+.actions .remove:hover { background: var(--light-wash); }
+.vendor > header .actions .quiet { min-width: 34px; }
+@media(max-width: 420px) {
+  .vendor > header .actions { gap: 2px; }
+  .vendor > header .actions .quiet { min-width: 30px; padding: 0 4px; }
+  .binding .actions { flex-wrap: wrap; }
+}
 .link { min-height: 34px; }
 .current { color: var(--ring); font-weight: 600; gap: 3px; white-space: nowrap; }
 dialog { margin: auto; color: var(--ink); background: var(--panel); padding: 0; border: none; border-radius: var(--r-l); width: min(540px, 95vw); max-width: none; max-height: 92dvh; box-shadow: var(--shade); overscroll-behavior: contain; scroll-padding-block: 72px 84px; }

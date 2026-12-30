@@ -14,7 +14,20 @@ from basics import Fail
 
 
 PROTOCOLS = {"text": ("chat", "responses", "messages", "gemini"),
-             "image": ("images", "images-edit", "images-multi", "gemini", "wan-image"), "video": ("gateway", "simple", "fastai-video", *video.NATIVE)}
+             "image": ("images-multi", "gemini", "wan-image"), "video": ("gateway", "simple", "fastai-video", *video.NATIVE)}
+
+
+def normalized_protocol(protocol):
+    # 旧版把同一套 Images 接口按参考图数量拆成了三个配置值。
+    return "images-multi" if protocol in ("images", "images-edit") else protocol
+
+
+def image_limit(row):
+    protocol = normalized_protocol(row.get("protocol"))
+    if protocol == "images-multi":
+        model = row.get("model", "").lower().split("/")[-1].replace("_", "-")
+        return {"dall-e-3": 0, "dall-e-2": 1}.get(model, 4)
+    return 4 if protocol in ("gemini", "wan-image") else 0
 
 
 def is_personal(channel):
@@ -25,6 +38,10 @@ def view(settings, editor=False):
     rows = []
     for row in settings.get("bindings", {}).values():
         item = {k: row[k] for k in ("id", "name", "category", "model", "protocol", "revision")}
+        if row["category"] == "image":
+            item["protocol"] = normalized_protocol(row["protocol"])
+            if not editor:  # 只在创作时提供，编辑表单回传的字段不包含派生值。
+                item["max_refs"] = image_limit(row)
         if row["category"] in ("text", "image"):
             item["tools"] = row.get("tools", "")
         if "price" in row:
@@ -80,6 +97,7 @@ def prepare(settings, body, discovery=False, *, shared_video=False):
         if "protocol" not in choice:
             raise Fail(400, "未识别模型用途，请选择文字、图片或视频。")
         category, protocol = choice["category"], choice["protocol"]
+    protocol = normalized_protocol(protocol)
     if protocol not in PROTOCOLS.get(category, ()):
         raise Fail(400, "请选择与用途匹配的接口协议。")
     old = resolve(settings, body.get("id"))
@@ -124,7 +142,7 @@ def prepare(settings, body, discovery=False, *, shared_video=False):
             raise Fail(400, "请填写 Gemini 模型短名称。")
         tools = set(filter(None, body.get("tools", "").split(",")))
         valid = {"vision"} if category == "text" else (
-            {"inpaint", "outpaint", "cutout"} if protocol in ("images-edit", "images-multi") else set())
+            {"inpaint", "outpaint", "cutout"} if protocol == "images-multi" else set())
         if not tools.issubset(valid):
             raise Fail(400, "请选择与协议匹配的模型能力。")
         if category in ("text", "image"):
@@ -135,8 +153,11 @@ def prepare(settings, body, discovery=False, *, shared_video=False):
             if other["id"] == row["id"] or other["category"] != category or other["model"] != model:
                 continue
             if body.get("supplier_id"):
-                if other["credential"] == credential and other["protocol"] == protocol:
-                    raise Fail(400, "此供应商已添加相同用途和协议的模型，请直接编辑。")
+                # 旧配置中同一模型可能有多条记录，仍允许原地修改或删除。
+                unchanged = old and (old["credential"], old["model"], normalized_protocol(old["protocol"])) == (
+                    credential, model, protocol)
+                if other["credential"] == credential and normalized_protocol(other["protocol"]) == protocol and not unchanged:
+                    raise Fail(400, "此供应商已添加该模型，请直接编辑。")
             elif other["name"] == name:
                 raise Fail(400, "此模型已有相同的显示名称，请换个名称以区分付费账号。")
         currency, rate = price(body.get("currency", (old or {}).get("currency","CNY")),
@@ -215,6 +236,8 @@ def request(row, http, path, body=None, *, form=None):
         raise Fail(403, "上游账号需要完成验证，请联系服务商处理。")
     if code == 429 and any(hint in detail for hint in ("quota", "余额", "usage limit has been reached")):
         raise Fail(429, "上游模型可用额度不足，请检查供应商的模型配额。")
+    if form and path.endswith("/images/edits") and code in (404, 405, 501):
+        raise Fail(400, "服务商未找到该模型的图片编辑接口。请换用支持参考图的模型，或移除参考图后生成。")
     if code == 404:
         raise Fail(400, "上游找不到该模型或接口路径，请核对模型 ID、协议和分组。")
     if code == 429:
@@ -346,9 +369,6 @@ def video_capabilities(row, http):
                            "modes": model.get("modes"), "max_images": model.get("max_images")}
 
 
-IMAGE_LIMITS = {"images": 0, "images-edit": 1, "images-multi": 4, "gemini": 4, "wan-image": 4}
-
-
 def gemini_picture(row, http, prompt, sources):
     parts = [{"text": prompt}]
     for path in sources:
@@ -372,9 +392,11 @@ def gemini_picture(row, http, prompt, sources):
 
 def generate(row, http, prompt, sources=()):
     protocol, model, base = row["protocol"], row["model"], api(row)
-    if row["category"] == "image" and protocol in IMAGE_LIMITS:
-        if len(sources) > IMAGE_LIMITS[protocol]:
-            raise Fail(400, "此接口未配置该数量的参考图，请检查图片模型设置。")
+    if row["category"] == "image":
+        if normalized_protocol(protocol) not in PROTOCOLS["image"]:
+            raise Fail(400, "无法识别图片接口，请重新选择模型。")
+        if len(sources) > image_limit(row):
+            raise Fail(400, "参考图数量超过当前模型上限。")
         if protocol == "gemini":
             return gemini_picture(row, http, prompt, sources)
         if protocol == "wan-image":

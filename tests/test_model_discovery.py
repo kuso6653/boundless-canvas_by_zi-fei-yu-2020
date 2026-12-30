@@ -80,6 +80,8 @@ def test_automatic_protocol(url, model, category, protocol, auth):
 
 
 def test_metadata_and_fallback():
+    for endpoint in ("/v1/images/generations", "/v1/images/edits"):
+        assert model_routes.route(SITE, "gpt-image-2", meta={"endpoint": endpoint})["protocol"] == "images-multi"
     assert model_routes.route(SITE, "custom", meta={"endpoint": "/v1/media/generations"})["protocol"] == "media-task"
     assert model_routes.route(SITE, "custom", meta={"output_modalities": ["image"]})["category"] == "image"
     assert model_routes.route(SITE, "unknown")["category"] == ""
@@ -284,3 +286,47 @@ def test_manual_model_when_directory_offline(world):
     ok(admin.post("/api/admin/directory/save", json={**body, "category": "text", "model": "custom"}))
     row, = directory(admin)["models"]
     assert row["model"] == "custom" and row["protocol"] == "chat"
+
+
+@pytest.mark.parametrize("param", ["", "content[0].image_url.url"])
+def test_turbo_rejection_reports_safe_request_number(world, param):
+    w = world(stock=False)
+    w.settings.public_url = "https://canvas.example"
+    gate = Provider()
+    gate.order = Reply(400, {"error": {"message": "请求参数不合法，请检查后重试。",
+        "param": param, "request_id": "request-445566", "source": "user", "retryable": False}})
+    model = configured(w, gate, "minimax-h3-turbo")
+    user = w.client("小明")
+    job = finished(user, submit(user, channel=model["id"], resolution="480p", seconds="2"), "failed")
+    assert not job["refetch"] and not job.get("uncertain") and not job["channel_changed"]
+    assert "request-445566" in job["error"] and "HTTP 400" in job["error"]
+    assert (param or "未说明具体原因") in job["error"]
+    assert len(gate.orders) == 1
+    assert gate.orders[0][0]["model"] == "minimax-h3-turbo"
+    assert gate.orders[0][0]["resolution"] == "480p" and gate.orders[0][0]["duration"] == 2
+    assert KEY not in job["error"] and "/api/media-frame/" not in job["error"]
+
+
+def test_failed_job_can_be_retried_after_disabling_turbo(world):
+    w = world(stock=False)
+    w.settings.public_url = "https://canvas.example"
+    gate = Media(refused=True)
+    old = configured(w, gate, "minimax-h3-turbo")
+    user = w.client("小明")
+    jid = submit(user, channel=old["id"], resolution="480p", seconds="2")
+    finished(user, jid, "failed")
+    w.studio.channels.update(old["id"], {"enabled": False})
+    admin = w.client("管理员")
+    vendor, = directory(admin)["suppliers"]
+    new = ok(admin.post("/api/admin/directory/save", json=dict(
+        supplier_id=vendor["id"], supplier_revision=vendor["revision"], model="MiniMax-H3")))
+    gate.refused = False
+    assert post(user, image=None, from_job=jid, channel=old["id"]).status_code == 400
+    assert post(user, image=None, from_job=jid, channel=new["id"], resolution="480p").status_code == 400
+    assert len(gate.orders) == 1
+    again = submit(user, image=None, from_job=jid, channel=new["id"], revision=new["revision"],
+                   resolution="768p", seconds="4")
+    assert finished(user, again)["channel"] == new["id"]
+    assert len(gate.orders) == 2 and gate.orders[-1][1]["duration"] == 4
+    assert gate.orders[-1][1]["resolution"] == "768P"
+    assert w.studio.jobs[jid].status == "failed" and w.studio.jobs[again].id != jid

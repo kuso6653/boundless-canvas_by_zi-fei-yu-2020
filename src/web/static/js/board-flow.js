@@ -475,7 +475,7 @@ const BoardFlow = (() => {
     const row = models(operation).find((m) => m.id === id);
     const extras = image ? [] : [...(cardRefs.get(c.id) || [])];
     const videoOnly = image && cardRefs.get(c.id)?.length;
-    const max = image ? ({ images: 0, "images-edit": 1, "images-multi": 4, gemini: 4, "wan-image": 4 })[row?.protocol] || 0 : videoRefLimit(id);
+    const max = image ? row?.max_refs ?? 0 : videoRefLimit(id);
     const thumbnails = el("div", { className: "flow-refs" });
     const urls = plan.sources.map((aid) => "/api/assets/" + aid);
     for (const [i, url] of [...urls, ...extras.map((r) => r.url)].entries()) {

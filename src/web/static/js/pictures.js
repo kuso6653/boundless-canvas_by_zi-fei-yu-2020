@@ -3,16 +3,15 @@
 // 图片和视频各自保留输入。生成结果、参考图、画布和视频共用素材编号。
 const Pictures = (() => {
   const desk = $("picture-desk"), modal = $("picture-view"), select = $("picture-model");
-  const sources = [], limits = { images: 0, "images-edit": 1, "images-multi": 4, gemini: 4, "wan-image": 4 };
+  const sources = [];
   let pendingRefresh = false;
   let gallery = { page: 1, pages: 1, items: [] }, favorites = false, current = null;
   let models = [], signature = "", saving = false, ticket = 0, previewTicket = 0, started = false;
   const url = (asset) => "/api/assets/" + asset.id + "?full=1";
   const thumb = (id) => "/api/assets/" + id;
   const selected = () => models.find((m) => m.id === select.value);
-  const limit = () => limits[selected()?.protocol] || 0;
-  const report = (message, error = false) => {
-    const node = modal.open ? $("picture-info") : $("picture-status");
+  const limit = () => selected()?.max_refs ?? 0;
+  const report = (message, error = false, node = modal.open ? $("picture-info") : $("picture-status")) => {
     node.textContent = message;
     node.classList.toggle("bad", error);
   };
@@ -63,14 +62,14 @@ const Pictures = (() => {
   function updateForm() {
     const cap = limit();
     $("picture-cap").textContent = !selected() ? "请选择可用模型，已有作品仍可查看。" :
-      (cap ? "可以只写描述生成，也可以放参考图修改。" : "这个模型只能按描述生成，不能放参考图。") + (selected().price ? modelFee(selected()) + "。" : "");
-    $("picture-mode").textContent = sources.length ? "图生图" : "文生图";
+      (cap ? "直接写描述即可生图，添加图片后自动切换为编辑。" : "当前模型只支持文生图。") + (selected().price ? modelFee(selected()) + "。" : "");
+    $("picture-mode").textContent = sources.length > 1 ? "多图编辑" : sources.length ? "图生图" : "文生图";
     $("source-count").textContent = cap ? sources.length + " / " + cap : "";
     $("add-source").disabled = saving || sources.length >= cap;
     $("import-picture").disabled = saving;
     $("picture-run").disabled = saving || !selected() || sources.length > cap;
     if (sources.length > cap) $("picture-cap").textContent = "参考图数量超出当前模型的上限，请移除多余图片或切换模型。";
-    $("picture-run").textContent = saving ? "处理中…" : sources.length ? "生成新版本" : "生成一张图片";
+    $("picture-run").textContent = uploading ? "正在上传…" : saving ? "正在生成图片…" : sources.length ? "生成新版本" : "生成一张图片";
     select.disabled = saving || !models.length;
     $("picture-bill").textContent = !selected() ? "" : selected().shared ?
       "使用管理员提供的接口，费用由站点承担。" : "使用你自己配置的接口，服务商从你的账户扣费。";
@@ -85,8 +84,19 @@ const Pictures = (() => {
     }));
   }
 
-  let draftReady = false, draftTimer = 0;
+  let draftReady = false, draftTimer = 0, uploading = false;
+  function clearDraft() {
+    sources.length = 0;
+    $("picture-prompt").value = "";
+    $("source-files").value = "";
+    if (!saving) report("");
+    updateForm();
+    clearTimeout(draftTimer);
+    Drafts.set("picture", { ratio: $("picture-ratio").value });
+    $("picture-prompt").focus({ preventScroll: true });
+  }
   function keep() {
+    $("clear-picture").disabled = !draftReady || uploading || !(sources.length || $("picture-prompt").value);
     if (!draftReady) return;
     clearTimeout(draftTimer);
     draftTimer = setTimeout(() => Drafts.set("picture", { prompt: $("picture-prompt").value, sources: sources.map((s) => s.id), ratio: $("picture-ratio").value }), 300);
@@ -109,7 +119,7 @@ const Pictures = (() => {
   async function upload(files, importOnly = false) {
     if (saving || !files.length || modal.open) return;
     if (!importOnly && sources.length + files.length > limit()) return report("请先选择支持相应参考图数量的图片模型。", true);
-    saving = true;
+    uploading = saving = true;
     updateForm();
     try {
       for (const file of files) {
@@ -123,10 +133,46 @@ const Pictures = (() => {
     } catch (e) { failed(e); }
     finally {
       $("import-file").value = $("source-files").value = "";
-      saving = false;
+      uploading = saving = false;
       updateForm();
       changed();
     }
+  }
+
+  // 图片请求不返回百分比。只显示已用时间和请求实际经过的阶段。
+  function showGeneration(row, prompt, ratio) {
+    const live = $("picture-live"), start = performance.now();
+    const steps = live.querySelectorAll(".phases li");
+    const stage = (index) => {
+      steps.forEach((step, i) => {
+        step.className = i < index ? "past" : i === index ? "now" : "";
+        if (i === index) step.setAttribute("aria-current", "step");
+        else step.removeAttribute("aria-current");
+      });
+    };
+    const tick = () => {
+      const seconds = Math.floor((performance.now() - start) / 1000);
+      $("picture-elapsed").replaceChildren(...(seconds ? figures(seconds, true) : ["0", el("small", { textContent: "秒" })]));
+    };
+    $("picture-live-mode").textContent = $("picture-mode").textContent + (sources.length ? " · " + sources.length + " 张输入图" : "");
+    $("picture-live-prompt").textContent = prompt;
+    $("picture-live-spec").textContent = fullName(row) + " · " + (ratio || "自动比例");
+    $("picture-sketch").toggleAttribute("hidden", !!sources.length);
+    $("picture-inputs").replaceChildren(...sources.map((item, i) => el("img", { src: thumb(item.id), alt: i ? "参考图 " + i : "原图" })));
+    stage(0);
+    tick();
+    const timer = setInterval(tick, 1000);
+    live.hidden = false;
+    if (narrow() || live.getBoundingClientRect().top < 68) glide(live);
+    return {
+      stage,
+      stop() {
+        clearInterval(timer);
+        live.hidden = true;
+        $("picture-inputs").replaceChildren();
+        $("picture-live-prompt").textContent = "";
+      }
+    };
   }
 
   $("picture-form").onsubmit = async (event) => {
@@ -136,18 +182,27 @@ const Pictures = (() => {
     if (!prompt) return report("请填写画面描述。", true);
     saving = true;
     updateForm();
-    report(" ");
-    const stop = ticking($("picture-status"), "正在生成，通常要半分钟到两分钟。");
-    const waiting = el("div", { className: "picture-tile pending" }, el("div", { className: "beam" }), el("strong", { textContent: prompt }), el("small", { textContent: "生成中，可以离开这个页面" }));
-    if (gallery.page === 1 && !favorites) { $("picture-empty").hidden = true; $("picture-grid").prepend(waiting); }
+    report("");
+    const ratio = $("picture-ratio").value;
+    const waiting = showGeneration(row, prompt, ratio);
     try {
       const response = await send("/api/create/content", { category: "image", id: row.id,
-        revision: row.revision, prompt, sources: sources.map((s) => s.id), ratio: $("picture-ratio").value });
-      stop();
-      report("已保存图片 " + response.asset.width + " × " + response.asset.height + "。");
-      changed();
-    } catch (e) { stop(); failed(e); }
-    finally { stop(); waiting.remove(); saving = false; updateForm(); }
+        revision: row.revision, prompt, sources: sources.map((s) => s.id), ratio },
+        (progress) => { if (progress === 1) waiting.stage(1); });
+      waiting.stage(2);
+      report("已保存图片 " + response.asset.width + " × " + response.asset.height + "。", false, $("picture-status"));
+      if (desk.hidden || modal.open) pendingRefresh = true;
+      else {
+        try { await load(1, false); }
+        catch { report("图片已保存，作品列表暂时无法刷新，请稍后查看。", true, $("picture-status")); }
+      }
+    } catch (e) {
+      report(e.message || "生成失败，请稍后重试。", true, $("picture-status"));
+    } finally {
+      waiting.stop();
+      saving = false;
+      updateForm();
+    }
   };
 
   const kind = (row) => ({ inpaint: "局部重绘", outpaint: "扩图", upscale: "放大尺寸", cutout: "移除背景",
@@ -164,7 +219,7 @@ const Pictures = (() => {
         el("img", { src: thumb(row.id), alt: row.prompt || "上传的图片" }),
         el("span", { className: "tag", textContent: (row.favorite ? "★ " : "") + kind(row) }),
         el("strong", { textContent: brief(row.prompt || "") || "上传的原图" }),
-        el("small", { textContent: row.width + " × " + row.height + " · " + day(row.created * 1000) }));
+        el("small", {}, row.width + " × " + row.height, el("span", {}, " · " + day(row.created * 1000))));
       button.onclick = () => preview(row);
       return button;
     }));
@@ -378,5 +433,5 @@ const Pictures = (() => {
       }
     } catch (e) { failed(e); }
   }
-  return { sync, url, useFrame, changed, upload, refresh };
+  return { sync, url, useFrame, changed, upload, refresh, clearDraft };
 })();

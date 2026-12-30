@@ -220,6 +220,7 @@ function shapeFor(ratio, id = tier) {
 
 function videoProtocol(kind) {
   return ({
+    "media-task": { example: "例如 MiniMax-H3", note: "使用 /v1/media/generations 提交，按任务号读取成片。" },
     "videos-json": { example: "例如 grok-imagine-video 或 minimax-h3-time", note: "服务商要求 POST /v1/videos 时选此项。支持首帧和任务内容下载，模型未列出时可手填 ID。" },
     grok: { example: "例如 grok-imagine-video", note: "用于 /v1/videos/generations 的 xAI 协议。中转若要求 /v1/videos，请改选「视频任务」。" },
     seedance: { example: "模型 ID 或 ep- 接入点 ID", note: "方舟或 ModelArk 接口。填写区域地址或含 /api/v3 的地址，使用一张首帧。可手填接入点 ID。" }
@@ -228,8 +229,8 @@ function videoProtocol(kind) {
 function videoRefLimit(id = engine) {
   return channelList().find((c) => c.id === id)?.max_refs ?? state?.limits.refs ?? 8;
 }
-const lengths = () => {
-  const c = channelList().find((x) => x.id === engine);
+const lengths = (id = engine) => {
+  const c = channelList().find((x) => x.id === id);
   if (c && c.kind !== "simple" && c.min_s && c.max_s) {
     const lo = Math.ceil(c.min_s), hi = Math.floor(c.max_s);
     if (hi >= lo) return Array.from({ length: hi - lo + 1 }, (_, i) => lo + i);
@@ -272,14 +273,14 @@ function linesOf(text) {
 }
 let pictureSize = "";
 
-function sizeList() {
-  const c = channelList().find((x) => x.id === engine);
+function sizeList(id = engine) {
+  const c = channelList().find((x) => x.id === id);
   return c?.kind !== "simple" && c?.resolutions?.length ? c.resolutions : [];
 }
-function pickedSize() {
-  const list = sizeList();
+function pickedSize(id = engine, preferred = pictureSize) {
+  const list = sizeList(id);
   if (!list.length) return "";
-  if (list.includes(pictureSize)) return pictureSize;
+  if (list.includes(preferred)) return preferred;
   return list.includes("768p") ? "768p" : list.includes("720p") ? "720p" : list[0];
 }
 function sizeRow(onPick) {
@@ -320,16 +321,21 @@ function modelFee(m) {
 const fullName = (m) => [m.name, !(m.name || "").includes(m.model) && m.model].filter(Boolean).join(" · ");
 const modelLine = (m) => [fullName(m), modelFee(m)].filter(Boolean).join(" · ");
 
+function videoCost(c, size, seconds) {
+  if (!personalEngine(c.id) && !state.me.admin) return "";
+  if (c.price) return `预估 ${c.currency} ${+(Number(c.price) * seconds).toFixed(6)}`;
+  const rate = c.prices?.[size];
+  return rate != null ? `参考价约 $${(rate * seconds).toFixed(2)}` : "";
+}
+
 function billNote(ratio) {
   if (!usingApi()) return "";
   const c = channelList().find((x) => x.id === engine);
   if (!c) return "";
-  const size = pickedSize(), mine = personalEngine(c.id);
-  const rate = size && c.prices ? c.prices[size] : null;
-  const cost = c.price ? `预估 ${c.currency} ${+(Number(c.price) * secs).toFixed(6)}` : rate != null ? `参考价约 $${(rate * secs).toFixed(2)}` : "";
+  const mine = personalEngine(c.id);
   // 出片方式不止一个时，上面的选项已经写了名字
   return [channelList().length < 2 && c.name, outputLook(ratio), mine ? "从你的账户付费" : "费用由站点承担",
-    (mine || state.me.admin) && cost].filter(Boolean).join(" · ");
+    videoCost(c, pickedSize(), secs)].filter(Boolean).join(" · ");
 }
 
 // 等得久的操作，把已经等了多久写出来。返回停止函数

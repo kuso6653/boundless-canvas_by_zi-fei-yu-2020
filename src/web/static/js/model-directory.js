@@ -5,7 +5,7 @@ function modelDirectory({ site = false, data, rows, refresh, invalidate }) {
   const root = site ? "/api/admin" : "/api/my-config";
   const protocols = {
     text: { chat: "Chat Completions", responses: "Responses", messages: "Anthropic Messages", gemini: "Gemini 原生" },
-    image: { "wan-image": "万相 · 图片生成与编辑", images: "Images · 文生图", "images-edit": "Images · 生成与单图编辑", "images-multi": "Images · 生成与多图编辑", gemini: "Gemini 原生生图" },
+    image: { "wan-image": "万相 · 图片生成与编辑", "images-multi": "Images · 生成与编辑", gemini: "Gemini 原生生图" },
     video: { "media-task": "媒体任务 · /v1/media/generations", "videos-json": "视频任务 · /v1/videos JSON", gateway: "视频网关 · 上传素材", grok: "Grok Imagine · xAI", seedance: "Seedance · 方舟 / ModelArk", "fastai-video": "FastAI 视频网关", simple: "简易视频接口" }
   };
   const categories = { text: "文字", image: "图片", video: "视频" };
@@ -102,7 +102,10 @@ function modelDirectory({ site = false, data, rows, refresh, invalidate }) {
         const edit = button("", () => openSupplier(group), "quiet");
         edit.title = edit.ariaLabel = "编辑供应商 " + group.name;
         edit.append(icon("edit"));
-        tools.append(button("＋ 模型", () => openModel(group, "auto"), "link"), edit);
+        const remove = button("", () => removeSupplier(group), "quiet remove");
+        remove.title = remove.ariaLabel = "删除供应商 " + group.name;
+        remove.append(icon("bin"));
+        tools.append(button("＋ 模型", () => openModel(group, "auto"), "link"), edit, remove);
       }
       const details = group.shared ? el("small", {}, "按管理员授权使用") :
         el("small", { className: "supplier-origin" },
@@ -127,7 +130,9 @@ function modelDirectory({ site = false, data, rows, refresh, invalidate }) {
         if (!group.shared) {
           const edit = button("编辑", () => openModel(group, item.category, item), "quiet");
           edit.ariaLabel = "编辑配置 " + titleOf(item);
-          tools.append(edit);
+          const remove = button("删除", () => removeModel(item), "quiet remove");
+          remove.ariaLabel = "删除模型 " + titleOf(item);
+          tools.append(edit, remove);
         }
         const extra = [];
         const facts = [item.automatic ? "自动适配" : protocols[item.category]?.[item.protocol], item.price && modelFee(item)];
@@ -232,8 +237,7 @@ function modelDirectory({ site = false, data, rows, refresh, invalidate }) {
       $("supplier-name").placeholder = new URL($("endpoint").value).hostname.replace(/^www[.]/, "");
     } catch { $("supplier-name").placeholder = "默认使用接口域名"; }
   };
-  function submitSupplier(action) {
-    const old = editingSupplier;
+  function submitSupplier(action, old = editingSupplier) {
     const body = { id: old?.id || "", revision: old?.revision || "" };
     if (action === "save") {
       Object.assign(body, { name: $("supplier-name").value.trim(), base_url: $("endpoint").value.trim(), api_key: $("secret").value.trim() });
@@ -251,15 +255,21 @@ function modelDirectory({ site = false, data, rows, refresh, invalidate }) {
       $("supplier-dialog").close();
       await refresh(true);
       if (!old && supplierById(id)) openModel(supplierById(id), nextCategory);
-    }, "supplier");
+    }, $("supplier-dialog").open ? "supplier" : "");
   }
   $("new-supplier").onclick = () => openSupplier();
   $("supplier-form").onsubmit = (e) => { e.preventDefault(); submitSupplier("save"); };
   $("supplier-dialog").onclose = () => { $("secret").value = ""; };
-  $("remove-supplier").onclick = () => {
-    if (editingSupplier.items.length) return report("supplier-error", "请先移走或删除此供应商下的模型。");
-    if (confirm("删除这个供应商和密钥？")) submitSupplier("delete");
-  };
+  function removeSupplier(group) {
+    if (group.items.length) {
+      const text = "请先移走或删除「" + group.name + "」下的模型。";
+      if ($("supplier-dialog").open) report("supplier-error", text);
+      else alert(text);
+      return;
+    }
+    if (confirm("确认删除供应商「" + group.name + "」和密钥？")) submitSupplier("delete", group);
+  }
+  $("remove-supplier").onclick = () => removeSupplier(editingSupplier);
 
   function openModel(supplier, kind, row = null) {
     editingModel = row;
@@ -295,6 +305,10 @@ function modelDirectory({ site = false, data, rows, refresh, invalidate }) {
     const id = $("model-id").value.trim();
     return catalog.find((m) => m.id === id);
   }
+  function savedChoice() {
+    return editingModel?.supplier === $("supplier").value &&
+      editingModel.model === $("model-id").value.trim() ? editingModel : null;
+  }
   function activeKind() {
     return $("category").value === "auto" ? currentChoice()?.category : $("category").value;
   }
@@ -311,12 +325,13 @@ function modelDirectory({ site = false, data, rows, refresh, invalidate }) {
   function protocolChanged() {
     const kind = activeKind(), automatic = $("protocol").value === "auto";
     const match = currentChoice();
-    const p = automatic ? (match?.category === kind ? match?.protocol : "") : $("protocol").value;
+    const previous = savedChoice();
+    const p = automatic ? (match?.category === kind && match?.protocol || previous?.protocol) : $("protocol").value;
     const simple = site && p === "simple";
     $("model-id").required = !simple;
     $("model-id").placeholder = simple ? "可留空，使用服务端默认模型" : "搜索模型或输入完整 ID";
     $("text-tools").hidden = kind !== "text";
-    $("image-tools").hidden = !["images-edit", "images-multi"].includes(p);
+    $("image-tools").hidden = p !== "images-multi";
     $("scheme").querySelector('[value="x-goog-api-key"]').hidden = p !== "gemini";
     if (p !== "gemini" && $("scheme").value === "x-goog-api-key") $("scheme").value = "auto";
     $("scheme-name").textContent = automatic && $("scheme").value === "auto" ? "自动适配" : "手动设置";
@@ -326,10 +341,10 @@ function modelDirectory({ site = false, data, rows, refresh, invalidate }) {
       gateway: "使用素材上传接口和 /v1/videos/generations。",
       simple: "使用本站约定的 /v1/videos 格式。",
       gemini: "原生 Gemini 接口将自动补全 /v1beta。",
-      "images-edit": "单图编辑需支持 /v1/images/edits。",
-      "images-multi": "多图编辑需支持 /v1/images/edits 和 image[]。"
+      "images-multi": "根据参考图数量自动选择文生图、单图或多图编辑。"
     })[p] || "";
-    $("address-note").textContent = automatic ? (p ? "推荐使用 " + protocols[kind][p] : "选择模型后自动匹配，也可以先指定用途。") : note;
+    const title = protocols[kind]?.[p];
+    $("address-note").textContent = automatic ? (title ? "自动适配 · " + title : "选择模型后自动匹配，也可以先指定用途。") : note;
   }
 
   function providerBody() {
@@ -427,8 +442,7 @@ function modelDirectory({ site = false, data, rows, refresh, invalidate }) {
     const category = activeKind() || "auto";
     const automatic = $("protocol").value === "auto";
     // 目录暂时不可用时，保留已有模型上一次保存的匹配结果。
-    const previous = editingModel?.automatic && editingModel.supplier === $("supplier").value &&
-      editingModel.model === model ? editingModel : null;
+    const previous = editingModel?.automatic ? savedChoice() : null;
     const match = choice?.category === category && choice.protocol ? choice : previous;
     const matched = automatic && match?.protocol;
     const protocol = matched || $("protocol").value;
@@ -439,17 +453,28 @@ function modelDirectory({ site = false, data, rows, refresh, invalidate }) {
       price: $("unit-price").value.trim(), currency: $("currency").value,
       tools: [...document.querySelectorAll("#image-tools:not([hidden]) input:checked, #text-tools:not([hidden]) input:checked")].map((x) => x.value).join(",") };
   }
-  function submitModel(action) {
+  const modelPath = site ? "/api/admin/directory/" : "/api/my-config/connections/";
+  function removeModel(item) {
+    const warning = selected(item.category) === item.id ? "当前默认模型将被移除。" : "";
+    if (!confirm("确认删除" + (site ? "共享" : "") + "模型「" + titleOf(item) + "」？" + warning + "已有作品会保留。")) return;
+    run(async () => {
+      await send(modelPath + "delete", { id: item.id, revision: item.revision, supplier_id: item.supplier });
+      checks.delete(item.id);
+      $("model-dialog").close();
+      await refresh(true);
+    }, $("model-dialog").open ? "model" : "");
+  }
+  function submitModel() {
     run(async () => {
       const body = modelBody();
-      if (action === "save" && ["auto", "video"].includes(body.category) && !currentChoice()) {
+      if (["auto", "video"].includes(body.category) && !currentChoice()) {
         const canonical = grokIds.find((id) => id.replaceAll("-", " ") === body.model.toLowerCase());
         if (canonical && (body.protocol === "auto" || (suggestions[body.protocol] || []).includes(canonical))) body.model = canonical;
       }
-      const saved = await send((site ? "/api/admin/directory/" : "/api/my-config/connections/") + action, body);
+      const saved = await send(modelPath + "save", body);
       $("model-dialog").close();
       await refresh(true);
-      if (site && action === "save") {
+      if (site) {
         const m = data().models.find((m) => m.id === saved.id && m.revision === saved.revision);
         if (m?.enabled && m.category === "video") checkModel(m);
       }
@@ -475,10 +500,8 @@ function modelDirectory({ site = false, data, rows, refresh, invalidate }) {
   };
   $("catalog").onclick = loadCatalog;
   $("model-dialog").addEventListener("close", () => { catalogTicket++; });
-  $("connection").onsubmit = (e) => { e.preventDefault(); submitModel("save"); };
-  $("remove-model").onclick = () => {
-    if (editingModel && confirm("删除这个模型配置？已有作品会保留。")) submitModel("delete");
-  };
+  $("connection").onsubmit = (e) => { e.preventDefault(); submitModel(); };
+  $("remove-model").onclick = () => removeModel(editingModel);
   for (const d of document.querySelectorAll("dialog")) {
     for (const btn of d.querySelectorAll(".close")) btn.onclick = () => d.close();
     d.oncancel = (e) => { if (busy) e.preventDefault(); };

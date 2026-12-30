@@ -152,5 +152,5 @@
   .channels .binding .actions { grid-column: 1 / -1; grid-row: auto; justify-content: end; flex-wrap: wrap; gap: 5px; }
   .channels .actions .switch { margin-left: 2px; gap: 5px; }
   .channels .vendor > header .link { padding: 0 8px; }
-  .channels .binding .actions .quiet { padding-inline: 4px; }
+  .channels .binding .actions .quiet { padding-inline: 4px; min-width: 38px; }
 }

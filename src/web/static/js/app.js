@@ -12,7 +12,7 @@ let query = "";             // 作品搜索词
 let lastReply = "";         // 上一次收到的内容，没变就不重画
 let doing = null;           // 上次还没做完的编号，用来认出刚做好的
 const fresh = new Set();    // 这次打开网页后做好、还没点开看过的
-const submitted = new Map();   // 只跟踪当前页面提交的任务，避免打开历史作品或其他窗口的任务
+const submitted = new Set();   // 只跟踪当前页面提交的任务，避免打开历史作品或其他窗口的任务
 let draftVersion = 0;
 let lastOrder = null;       // 上一次提交的内容，用来拦手滑的重复提交
 
@@ -52,7 +52,7 @@ async function poll({ page = state?.gallery.page || 1, focus = opened || wanted,
       const params = new URLSearchParams({ page });
       if (focus) params.set("focus", focus);
       if (query) params.set("q", query);
-      if (submitted.size) params.set("watch", [...submitted.keys()].join());
+      if (submitted.size) params.set("watch", [...submitted].join());
       const reply = await fetch("/api/state?" + params, { signal: AbortSignal.timeout(15000) });
       if (reply.status === 401) return location.replace("/login");
       if (!reply.ok) throw new Error(reply.status);
@@ -106,7 +106,13 @@ function schedule() {     // 有任务在做才勤问，空闲时放慢
 // ---------- 草稿 ----------
 
 let draftTimer = 0, draftReady = false;
+let clearCount = 0;  // 清空后，忽略之前还在读取的图片。
+function updateVideoClear() {
+  $("clear-video").disabled = !draftReady || !(picked || refs.length || $("prompt").value);
+}
+
 function keepDraft() {
+  updateVideoClear();
   if (!draftReady) return;
   clearTimeout(draftTimer);
   draftTimer = setTimeout(() => Drafts.set("video", {
@@ -130,12 +136,45 @@ async function restoreDraft() {
     if (draft.tier) tier = draft.tier;
   }
   draftReady = true;
+  updateVideoClear();
   if (state) render();
 }
 
+// 清空只作用于当前编辑区，保留生成参数和已经提交的任务。
+function clearVideoDraft() {
+  clearCount++;
+  $("submit").disarm?.();
+  $("prompt").value = "";
+  tally($("prompt"), $("tally"));
+  $("ref-file").value = "";
+  setRefs([]);
+  setPicked(null);
+  say("");
+  clearTimeout(draftTimer);
+  Drafts.set("video", { secs, tier });
+  $("slot").focus({ preventScroll: true });
+}
+
+function confirmClear(video) {
+  const dialog = $("clear-dialog");
+  $("clear-title").textContent = video ? "清空视频草稿？" : "清空图片草稿？";
+  const inputs = video ? "首帧、参考图和提示词" : "原图、参考图和画面描述";
+  $("clear-description").textContent = "将移除" + inputs + "。模型和参数会保留，已提交的任务和作品不受影响。";
+  $("clear-confirm").onclick = () => {
+    dialog.close();
+    if (video) clearVideoDraft();
+    else Pictures.clearDraft();
+  };
+  dialog.showModal();
+}
+
+$("clear-video").onclick = () => confirmClear(true);
+$("clear-picture").onclick = () => confirmClear(false);
+$("clear-cancel").onclick = () => $("clear-dialog").close();
+
 // ---------- 放图 ----------
 
-async function choose(file) {
+async function choose(file, before = clearCount) {
   say("");
   if (!file) return false;
   if (!TYPES.includes(file.type)) return say("这种文件用不了，请换成 JPG、PNG 或 WebP 图片。");
@@ -143,7 +182,9 @@ async function choose(file) {
   try {
     const img = await loadImage(url);
     if (Math.min(img.naturalWidth, img.naturalHeight) < 128) throw new Error("图片太小了，短边至少 128 像素。");
-    setPicked({ url, ratio: img.naturalWidth / img.naturalHeight, file: await slim(file, img) });
+    const source = await slim(file, img);
+    if (before !== clearCount) { URL.revokeObjectURL(url); return false; }
+    setPicked({ url, ratio: img.naturalWidth / img.naturalHeight, file: source });
     if (!$("prompt").value) $("prompt").focus();
     return true;
   } catch (e) {
@@ -194,6 +235,7 @@ function drawCrop() {
 const refMax = () => videoRefLimit();
 
 async function addRefs(files) {
+  const before = clearCount;
   say("");
   let trouble = "";
   for (const file of files) {
@@ -204,6 +246,7 @@ async function addRefs(files) {
       const img = await loadImage(url);
       if (Math.min(img.naturalWidth, img.naturalHeight) < 128) throw new Error("有张参考图太小了，短边至少 128 像素。");
       const blob = await slim(file, img, 1536);
+      if (before !== clearCount) { URL.revokeObjectURL(url); return; }
       if (refs.length < refMax()) refs.push({ url, blob });
     } catch (e) {
       URL.revokeObjectURL(url);
@@ -354,23 +397,126 @@ function reveal(id) {       // 让刚排上的那条进到视线里
   node.addEventListener("animationend", () => node.classList.remove("flash"), { once: true });
 }
 
-async function again(job) {
+// 重新下单前展示当前可用的参数。重新取片仍使用原任务号。
+let retryJob = null, retryTarget = null;
+function retryError(text = "") {
+  $("retry-error").textContent = text;
+  $("retry-error").hidden = !text;
+}
+
+function retryBill() {
+  const model = retryTarget;
+  if (!model) { $("retry-bill").textContent = ""; return; }
+  const cost = videoCost(model, $("retry-size").value, +$("retry-seconds").value);
+  $("retry-bill").textContent = ["将提交一条新任务", payNote({ ...model, category: "video" }), cost].filter(Boolean).join("，") + "。";
+}
+
+function retryFields() {
+  const job = retryJob;
+  const model = retryTarget = channelList().find((c) => c.id === $("retry-model").value);
+  const notes = [];
+  const sizes = model ? sizeList(model.id) : [];
+  const durations = model ? lengths(model.id) : [];
+  const duration = durations.includes(job.seconds) ? job.seconds : durations.find((v) => v >= job.seconds) || durations.at(-1);
+  const size = model ? pickedSize(model.id, job.resolution || "") : "";
+  $("retry-seconds").replaceChildren(...durations.map((s) => new Option(s + " 秒", String(s), false, s === duration)));
+  $("retry-size").replaceChildren(...sizes.map((s) => new Option(s, s, false, s === size)));
+  $("retry-size-label").hidden = !sizes.length;
+  $("retry-seconds").disabled = !model;
+  $("retry-model").disabled = !model;
+  $("retry-config").hidden = !!model;
+  retryError();
+  if (!model) {
+    notes.push("当前没有可用的视频模型，请先在「我的配置」中选择。");
+  } else {
+    if (!validEngine(job.channel)) notes.push("原模型已停用或不可用。");
+    else if (model.id !== job.channel) notes.push("将改用所选模型。");
+    else if (job.channel_changed || (personalEngine(model.id) && job.revision !== model.revision)) {
+      notes.push("原接口的配置已更新。");
+    }
+    const changed = [];
+    if (duration !== job.seconds) changed.push(job.seconds + " 秒");
+    if (job.resolution && size !== job.resolution) changed.push(job.resolution);
+    if (changed.length) notes.push("当前模型不支持原参数（" + changed.join("、") + "），已调整为可用选项。");
+    if (job.refetch) notes.push("可先用「重新取片」免费查询原任务。");
+    if (job.uncertain) notes.push("原任务可能已受理，请先核对服务商记录，避免重复扣费。");
+    if (job.refs > videoRefLimit(model.id)) retryError("该模型不支持原来的参考图数量，请换模型或用「改一改」调整。");
+  }
+  $("retry-note").textContent = notes.join("");
+  $("retry-submit").disabled = !model || !$("retry-error").hidden;
+  retryBill();
+}
+
+function openRetry(job) {
+  retryJob = state.jobs.find((j) => j.id === job.id) || job;
+  const models = channelList();
+  const preferred = enginePicked && validEngine(engine) ? engine :
+    validEngine(job.channel) ? job.channel : defaultEngine() || models[0]?.id;
+  const choices = models.map((m) => new Option(fullName(m), m.id, false, m.id === preferred));
+  $("retry-model").replaceChildren(...(choices.length ? choices : [new Option("暂无可用模型", "")]));
+  $("retry-frame").src = media(job, "frame");
+  $("retry-prompt").textContent = job.prompt;
+  $("retry-source-label").textContent = job.refs ? "沿用首帧、提示词和 " + job.refs + " 张参考图" : "沿用首帧和提示词";
+  retryFields();
+  $("retry-dialog").showModal();
+  $("retry-dialog").scrollTop = 0;
+}
+
+$("retry-close").onclick = $("retry-cancel").onclick = () => $("retry-dialog").close();
+$("retry-dialog").oncancel = (e) => { if ($("retry-form").inert) e.preventDefault(); };
+$("retry-model").onchange = retryFields;
+$("retry-seconds").onchange = $("retry-size").onchange = retryBill;
+$("retry-form").onsubmit = async (event) => {
+  event.preventDefault();
+  const form = $("retry-form"), go = $("retry-submit");
+  if (form.inert || go.disabled || !retryTarget) return;
+  const target = channelList().find((m) => m.id === retryTarget.id);
+  if (!target || target.revision !== retryTarget.revision) {
+    $("retry-dialog").close();
+    openRetry(retryJob);
+    retryError("模型配置已变化，请重新确认。");
+    return;
+  }
+  const job = retryJob;
+  const options = { channel: target.id, revision: target.revision, seconds: +$("retry-seconds").value,
+    resolution: $("retry-size").value, tier: target.tiers.includes(job.tier) ? job.tier : target.tiers[0] };
+  form.inert = true;
+  go.textContent = "正在提交…";
+  retryError();
+  try {
+    await again(job, options);
+  } catch (e) {
+    retryError(e.message);
+  } finally {
+    form.inert = false;
+    go.textContent = "确认重新生成";
+  }
+};
+
+async function again(job, options = null) {
   const form = new FormData();
   form.append("from_job", job.id);
   form.append("prompt", job.prompt);
-  form.append("tier", state.tiers.some((t) => t.id === job.tier) ? job.tier : state.tiers[0].id);
-  retryOptions(form, job);
+  if (options) {
+    for (const [field, value] of Object.entries(options)) if (value) form.append(field, value);
+  } else {
+    form.append("tier", state.tiers.some((t) => t.id === job.tier) ? job.tier : state.tiers[0].id);
+    retryOptions(form, job);
+  }
   for (const blob of await refsOf(job)) form.append("ref", blob, "ref");
   const made = await send("/api/jobs", form);
-  submitted.set(made.id, null);
+  submitted.add(made.id);
+  say("");
+  if (options) $("retry-dialog").close();
   $("view").close();
-  await poll();
+  await poll({ page: 1, focus: "" });
   reveal(made.id);
 }
 
 async function refetch(job) {      // 用原任务号再取一次成片，不另外下单
   await send(`/api/jobs/${job.id}/refetch`);
-  submitted.set(job.id, null);
+  submitted.add(job.id);
+  say("");
   $("view").close();
   await poll();
   reveal(job.id);
@@ -385,10 +531,12 @@ async function erase(job) {
 }
 
 async function revise(job, text = job.prompt) {
+  const before = clearCount;
   const url = media(job, "image");
   let img;
   try { img = await loadImage(url); } catch { throw new Error("原来的图片已经不在了，请重新上传。"); }
   const old = await refsOf(job);
+  if (before !== clearCount) return;
   tier = job.tier;          // 照原来那条的画质来
   secs = canDo(job.seconds);
   say("");
@@ -404,7 +552,7 @@ const works = () => state.jobs.filter((j) => state.gallery.ids.includes(j.id));
 
 // 按编号和状态复用已有的节点：没变的不动，正在播放的预览和焦点就不会被轮询打断
 function sync(box, jobs, make) {
-  const keyOf = (j) => `${j.id} ${j.status} ${j.video}`;
+  const keyOf = (j) => `${j.id} ${j.status} ${j.video} ${j.refetch} ${j.finished}`;
   const keep = new Set(jobs.map(keyOf));
   const had = box.contains(document.activeElement) && document.activeElement.closest("[data-id]")?.dataset.id;
   const old = new Map();
@@ -608,7 +756,8 @@ function tile(job) {
   const what = job.refetch ? "重新取片（不另扣费）" : job.status === "failed" ? "重试（重新计费）" : "再来一条（另外计费）";
   const redo = el("button", { type: "button", ariaLabel: what, title: what }, icon(job.refetch ? "down" : "again"));
   redo.addEventListener("click", async () => {
-    if (!job.refetch && !sure(redo, job.status === "failed" ? "重新计费，重试？" : "另外计费，再做？")) return;
+    if (job.status === "failed" && !job.refetch) return openRetry(job);
+    if (!job.refetch && !sure(redo, "另外计费，再做？")) return;
     redo.disabled = true;
     say("");
     try { await (job.refetch ? refetch(job) : again(job)); } catch (e) { say(e.message); }
@@ -669,7 +818,7 @@ function drawView(wait = false) {
   $("prev").disabled = start + i === 0;
   $("next").disabled = start + i === total - 1;
   // 只有换了作品或状态变了才重建，否则正在播放的视频会被打断
-  const key = `${job.id} ${job.status} ${job.video}`;
+  const key = `${job.id} ${job.status} ${job.video} ${job.refetch} ${job.finished}`;
   if ($("mat").dataset.key === key) {
     const star = $("video-favorite");
     if (star && !star.disabled) star.textContent = job.favorite ? "★ 已收藏" : "☆ 收藏";
@@ -732,8 +881,8 @@ function buildView(job, wait) {
   }
   if (playable) acts.append(el("a", { className: "main", href: media(job, "video") + "?download=1", download: job.filename }, icon("down"), "下载视频"));
   if (job.refetch) acts.append(button("重新取片（不另扣费）", () => refetch(job), { main: true, name: "down", oops }));
-  acts.append(button(failed ? "重新生成" : "再来一条", () => again(job), { main: failed && !job.refetch, name: "again", oops,
-    ask: failed ? "会重新下单并计费，确定？" : "会另外计费，确定再做？" }),
+  acts.append(button(failed ? "重新生成" : "再来一条", () => failed ? openRetry(job) : again(job), { main: failed && !job.refetch, name: "again", oops: failed ? null : oops,
+    ask: failed ? null : "会另外计费，确定再做？" }),
     button("改一改", () => revise(job), { name: "edit", oops }), button("删除", () => erase(job), { name: "bin", oops, ask: "删了找不回来，确定删除？" }));
   acts.lastChild.className = "quiet";
   if (failed) oops.textContent = job.error || "";
@@ -778,14 +927,9 @@ function showCompleted() {
   let preview;
   for (const job of state.jobs) {
     if (!submitted.has(job.id) || active(job)) continue;
-    const version = submitted.get(job.id);
     submitted.delete(job.id);
+    if (job.mine && job.status === "failed") say(job.error || "生成失败，请查看作品详情。");
     if (!job.mine || job.status !== "done" || !job.video) continue;
-    if (version === draftVersion) {
-      $("prompt").value = "";
-      tally($("prompt"), $("tally"));
-      keepDraft();
-    }
     preview ??= job.id;
   }
   // 取消的任务会从列表消失。不要让后台完成的另一条打断正在看的作品。
@@ -866,7 +1010,7 @@ $("composer").addEventListener("submit", async (event) => {
     const made = await send("/api/jobs", form, (part) => {
       go.textContent = part < 1 ? `上传 ${Math.round(part * 100)}%` : "正在提交";
     });
-    submitted.set(made.id, version);
+    submitted.add(made.id);
     lastOrder = { mark, id: made.id };
     await poll();
     reveal(made.id);
@@ -908,10 +1052,11 @@ $("parts").append(...PARTS.map(([name, note, lines]) => el("div", { className: "
 $("examples").addEventListener("click", async (event) => {
   const node = event.target.closest("[data-src]");
   if (!node) return;
+  const before = clearCount;
   try {
     const reply = await fetch(node.dataset.src);
     if (!reply.ok) throw new Error();
-    if (!await choose(await reply.blob())) return;
+    if (!await choose(await reply.blob(), before)) return;
   } catch { return say("示例图片没取到，请再点一次。"); }
   if (narrow()) glide($("composer"));
   put(node.nextElementSibling.textContent);
@@ -928,7 +1073,7 @@ async function take(files, to = "photo") {
   if (await choose(files[0]) && files.length > 1) await addRefs(files.slice(1));
 }
 addEventListener("dragenter", (e) => {
-  if (!dragging(e) || $("editor").open || $("picture-view").open) return;
+  if (!dragging(e) || $("clear-dialog").open || $("editor").open || $("picture-view").open) return;
   $("dropzone").classList.toggle("two", !!picked && !$("video-desk").hidden);
   $("dropzone").firstElementChild.textContent = $("video-desk").hidden ? "松开添加到图片参考" : picked ? "放这边换掉第一张" : "松开就用这张图";
   hover(depth + 1);
@@ -943,13 +1088,13 @@ addEventListener("drop", (e) => {
   if (!dragging(e)) return;
   e.preventDefault();
   hover(0);
-  if (document.querySelector(".ct[open]")) return;
+  if (document.querySelector(".ct[open], #clear-dialog[open]")) return;
   if ($("video-desk").hidden) return Pictures.upload([...e.dataTransfer.files]);
   if (e.dataTransfer.files.length) take([...e.dataTransfer.files], side(e));
 });
 addEventListener("paste", (e) => {
   const files = [...(e.clipboardData?.files || [])].filter((f) => f.type.startsWith("image/"));
-  if (!files.length || document.querySelector(".ct[open]")) return;
+  if (!files.length || document.querySelector(".ct[open], #clear-dialog[open]")) return;
   e.preventDefault();
   if ($("video-desk").hidden) return Pictures.upload(files);
   take(files, document.activeElement?.closest("#refs") ? "refs" : "photo");

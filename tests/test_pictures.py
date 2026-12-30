@@ -58,6 +58,45 @@ def test_transparent_upload_and_ordered_edits(world):
     assert restored.get(path + "?full=1").content == first.content
 
 
+@pytest.mark.parametrize("legacy", ["images", "images-edit", "images-multi"])
+def test_one_image_model_routes_by_input_even_for_legacy_settings(world, legacy):
+    w = world()
+    gate, a = ready(w)
+    model = save(a, "image", model="gpt-image-2", protocol="auto")
+    # 模拟升级前保存的配置，无需重新添加模型。
+    w.studio.personal.rows["小明"]["bindings"][model["id"]]["protocol"] = legacy
+    state = a.get("/api/state").json()["models"]
+    row = next(m for m in state["models"] if m["id"] == model["id"])
+    assert row["max_refs"] == 4 and row["protocol"] == "images-multi"
+    ids = [upload(a, color)["id"] for color in ("red", "blue", "white", "black")]
+    for n in (0, 1, 2, 4):
+        reply = picture(a, row, *ids[:n])
+        assert reply.status_code == 200, reply.text
+        assert reply.json()["asset"]["sources"] == ids[:n]
+        path, _, data = gate.requests[-1]
+        assert path.endswith("/images/edits" if n else "/images/generations")
+        if n:
+            assert data.count(b'name="image[]";' if n > 1 else b'name="image";') == n
+    assert len(gate.requests) == 4
+
+
+def test_missing_edit_endpoint_never_resubmits_without_images(world, monkeypatch):
+    w = world()
+    gate, a = ready(w)
+    model = save(a, "image", model="gpt-image-2", protocol="auto")
+    ref = upload(a, "red")
+    calls = []
+
+    def missing(method, url, *args, **kwargs):
+        calls.append((method, url))
+        return 404, {}
+
+    monkeypatch.setattr(w.studio.personal_http, "request", missing)
+    response = picture(a, model, ref["id"])
+    assert response.status_code == 400 and "编辑接口" in response.json()["error"]
+    assert len(calls) == 1 and calls[0][1].endswith("/images/edits")
+
+
 def test_gallery_pages_favorites_permissions_and_board(world):
     w = world()
     gate, a = ready(w)
@@ -93,8 +132,8 @@ def test_invalid_sources_never_submit(world):
     gate, a = ready(w := world())
     other = upload(w.client("小红"), "white")
     first, second = upload(a, "black"), upload(a, "white")
-    plain = save(a, "image")
-    single = save(a, "image", model="one", protocol="images-edit")
+    plain = save(a, "image", model="dall-e-3")
+    single = save(a, "image", model="dall-e-2", protocol="images-edit")
     multi = save(a, "image", model="many", protocol="images-multi")
     assert picture(a, plain, first["id"]).status_code == 400
     assert picture(a, single, first["id"], second["id"]).status_code == 400

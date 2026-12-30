@@ -536,6 +536,10 @@ class Studio:
                            sent=job.sent or bool(job.remote), remaining_s=self._remaining(job, live))
         elif job.status == "failed" and (out["mine"] or not providers.is_personal(job.channel)):
             out["refetch"] = self.refetchable(job)
+            if job.channel_stamp:
+                out["channel_changed"] = channel_stamp(self._job_channel(job) or {}) != job.channel_stamp
+            if job.sent and not job.rejected and not out["refetch"]:
+                out["uncertain"] = True
         return out
 
     def views(self, ids, user):

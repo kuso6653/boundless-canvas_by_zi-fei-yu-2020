@@ -23,7 +23,7 @@
 .picture-submit { margin-top: auto; display: grid; gap: 10px; }
 #picture-run { min-height: 50px; }
 #picture-status.bad, #picture-info.bad { color: var(--bad); }
-#picture-grid { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 18px; margin-top: 20px; scroll-margin-top: 70px; }
+#picture-grid { margin-top: 20px; scroll-margin-top: 70px; }
 .picture-tile { position: relative; min-width: 0; text-align: left; background: var(--panel); box-shadow: var(--shade-s); border-radius: var(--r-m); overflow: hidden; padding-bottom: 12px; transition: box-shadow var(--quick); }
 .picture-tile:hover { box-shadow: var(--shade); }
 .picture-tile img { aspect-ratio: 4 / 3; object-fit: cover; width: 100%; height: auto; background: var(--well); }
@@ -52,13 +52,19 @@ html:has(#picture-view[open]) { overflow: hidden; }
 #picture-parents button { color: var(--ring); font-size: var(--t-xs); }
 #picture-parents img { width: 62px; height: 50px; border-radius: 8px; object-fit: cover; }
 .place-picture { display: grid; grid-template-columns: minmax(0,1fr); gap: 8px; border-top: 1px solid var(--line); padding-top: 14px; }
-@media (max-width: 1150px) { #picture-grid { gap: 10px; } }
+@media (max-width: 960px) { #picture-grid { scroll-margin-top: 12px; } }
 @media (max-width: 800px) {
   #picture-view[open] { grid-template-columns: minmax(0,1fr); grid-template-rows: minmax(0,43%) minmax(0,1fr); height: 94dvh; }
   .picture-details { padding: 16px; }
 }
 @media (max-width: 600px) {
-  #picture-grid { grid-template-columns: minmax(0, 1fr); gap: 16px; scroll-margin-top: 12px; }
+  .picture-tile { padding: 0; border-radius: 0; background: transparent; box-shadow: none; line-height: 1.45; }
+  .picture-tile:hover { box-shadow: none; }
+  .picture-tile img { border-radius: 10px; box-shadow: var(--shade-s); }
+  .picture-tile .tag { top: 5px; left: 5px; max-width: calc(100% - 10px); }
+  .picture-tile strong { margin: 5px 0 0; font-size: 12px; font-weight: 400; }
+  .picture-tile small { margin: 0; font-size: 11px; }
+  .picture-tile small span { display: none; }
   .image-filters button { padding: 6px 10px; }
   .picture-heading h2 { font-size: 20px; }
 }
@@ -69,6 +75,29 @@ html:has(#picture-view[open]) { overflow: hidden; }
 .picture-actions .danger { color: var(--bad); }
 .picture-actions .danger.armed { background: var(--light-wash); font-weight: 600; }
 .picture-actions .danger { grid-column: 1 / -1; justify-self: center; }
-.picture-tile.pending { pointer-events: none; }
-.picture-tile.pending .beam { aspect-ratio: 4 / 3; background: linear-gradient(100deg, var(--well) 35%, var(--panel) 50%, var(--well) 65%) 0 0 / 250% 100%; animation: pending 1.8s linear infinite; }
-@keyframes pending { from { background-position: 120% 0; } to { background-position: -60% 0; } }
+
+/* 生成状态与作品网格分开，切换收藏或翻页时仍能看到本次请求。 */
+#picture-live { margin-bottom: 32px; scroll-margin-top: 68px; }
+#picture-live .run { grid-template-columns: minmax(0, 40%) minmax(0, 1fr); }
+#picture-live .lit { position: relative; width: 100%; height: clamp(180px, 23cqw, 236px); overflow: hidden; }
+#picture-sketch, #picture-inputs { width: 100%; height: 100%; display: block; }
+#picture-inputs { display: grid; grid-auto-flow: column; grid-auto-columns: minmax(0, 1fr); grid-template-rows: minmax(0, 1fr); gap: 3px; }
+#picture-inputs img { min-width: 0; min-height: 0; object-fit: cover; }
+#picture-inputs img:only-child { object-fit: contain; }
+#picture-inputs:has(:nth-child(3)) { grid-auto-flow: row; grid-template: repeat(2, minmax(0, 1fr)) / repeat(2, minmax(0, 1fr)); }
+#picture-inputs img:first-child:nth-last-child(3) { grid-row: span 2; }
+#picture-live .tell { justify-content: center; overflow-wrap: anywhere; }
+#picture-live .words { margin-bottom: 0; max-height: 4.8em; }
+#picture-live .meta { margin-top: 6px; }
+#picture-live .ruler { background: linear-gradient(90deg, var(--tick) 40%, var(--butter) 50%, var(--tick) 60%) 100% 0 / 280% 100%; animation: picture-scan 3.6s var(--ease) infinite; }
+@keyframes picture-scan { to { background-position: 0 0; } }
+#picture-live:not([hidden]) ~ #picture-empty { display: none; }
+@media (prefers-reduced-motion: reduce) { #picture-live .ruler { animation: none; background-position: center; } }
+@media (max-width: 960px) { #picture-live { scroll-margin-top: 12px; } }
+@container (max-width: 600px) {
+  #picture-live { margin-bottom: 24px; }
+  #picture-live .run { grid-template-columns: 1fr; padding: 16px; gap: 16px; }
+  #picture-live .lit { height: clamp(128px, 50cqw, 196px); }
+  #picture-live .phases { flex-direction: row; gap: 4px; font-size: 12px; }
+  #picture-live .words { margin-top: 8px; max-height: 3.2em; }
+}

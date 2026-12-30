@@ -32,6 +32,25 @@ def add_model(admin, s, kind, protocol, mid):
     return next(row for row in directory(admin)["models"] if row["id"] == m["id"])
 
 
+def test_shared_image_legacy_protocol_is_one_editable_model(world):
+    w = world(stock=False)
+    admin, user, gate, grant = setup(w)
+    w.studio.http = gate.http()
+    vendor = supplier(admin)
+    image = add_model(admin, vendor, "image", "auto", "gpt-image-2")
+    w.studio.shared_models.settings["bindings"][image["id"]]["protocol"] = "images"
+    body = model(vendor, "image", "images-multi", "gpt-image-2")
+    assert admin.post(DIR + "/save", json=body).status_code == 400
+    ok(admin.post(grant, json={"shared_image": True}))
+    shown, = ok(user.get("/api/state"))["models"]["models"]
+    assert shown["id"] == image["id"] and shown["max_refs"] == 4
+    updated = change(admin, "save", dict(body, id=image["id"], revision=image["revision"], name="作画"))
+    edited, = directory(admin)["models"]
+    assert edited["id"] == updated["id"] == image["id"]
+    assert edited["protocol"] == "images-multi" and edited["name"] == "作画"
+    assert not gate.requests
+
+
 def test_shared_account_for_all_three_kinds(world):
     w = world(stock=False)
     admin, user, gate, grant = setup(w)

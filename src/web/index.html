@@ -63,6 +63,7 @@
       <button id="polish" type="button" hidden>提示词助手</button>
       <button id="illustrate" type="button" hidden>生成首帧图</button>
       <button id="open-library" type="button">素材库</button>
+      <button id="clear-video" type="button" class="clear-draft" disabled><svg class="icon" aria-hidden="true"><use href="/static/icons.svg#eraser"/></svg>清空</button>
     </div>
 
     <div class="quality by" id="engine-box" hidden>
@@ -159,6 +160,7 @@
     <div class="assist-tools">
       <button id="image-polish" type="button" hidden>提示词助手</button>
       <button id="picture-library" type="button">素材库</button>
+      <button id="clear-picture" type="button" class="clear-draft" disabled><svg class="icon" aria-hidden="true"><use href="/static/icons.svg#eraser"/></svg>清空</button>
     </div>
     <div class="picture-heading"><strong>参考图</strong><span class="fact" id="source-count"></span></div>
     <div id="sources"></div>
@@ -172,6 +174,34 @@
     </div>
   </form>
   <section class="shelf" aria-label="图片作品">
+    <section id="picture-live" aria-labelledby="picture-live-title" hidden>
+      <header class="head"><h2 id="picture-live-title">正在做</h2><p id="picture-live-mode"></p></header>
+      <article class="run">
+        <div class="lit idle">
+          <svg id="picture-sketch" viewBox="0 0 360 210" aria-hidden="true" preserveAspectRatio="xMidYMid slice">
+            <path fill="#24504b" d="M0 0h360v210H0z"/>
+            <circle cx="247" cy="75" r="34" fill="#f7dc86"/>
+            <path fill="#789d8e" d="m0 104 65-49 96 72 52-31 42 9 55-41 50 26v120H0z"/>
+            <path fill="#45786d" d="m0 119 99-53 60 38 64 21 80-27 57-6v118H0z"/>
+            <path fill="#143d39" d="M0 108q120 10 222 56l138-43v89H0z"/>
+            <path fill="#0e2c29" d="M0 201Q185 177 360 109v101H0z"/>
+            <path fill="none" stroke="#d6ede8" stroke-width="1.5" d="M22 42V22h20m276 0h20v20M22 168v20h20m276 0h20v-20"/>
+          </svg>
+          <div id="picture-inputs"></div>
+          <div class="beam"></div>
+        </div>
+        <div class="tell">
+          <p class="label">已用时间</p>
+          <p class="big" id="picture-elapsed" role="timer"></p>
+          <p class="meta" id="picture-live-spec"></p>
+          <p class="words" id="picture-live-prompt"></p>
+        </div>
+        <div class="track">
+          <div class="ruler" role="progressbar" aria-label="图片生成进度"></div>
+          <ol class="phases"><li>提交要求</li><li>生成图片</li><li>更新作品</li></ol>
+        </div>
+      </article>
+    </section>
     <header class="picture-heading">
       <h2>图片作品 <small id="picture-total"></small></h2>
       <div class="image-filters">
@@ -184,12 +214,12 @@
       <input type="file" id="import-file" accept="image/jpeg,image/png,image/webp" hidden>
       <span class="fact">导入后打开图片，即可放大尺寸或手动去背景，不调用付费接口。</span>
     </div>
-    <div id="picture-grid"></div>
+    <div class="wall" id="picture-grid"></div>
     <p id="picture-empty" hidden></p>
     <nav class="pager" id="picture-pager" aria-label="图片翻页" hidden>
-      <button type="button" id="picture-prev">上一页</button>
-      <span id="picture-page"></span>
-      <button type="button" id="picture-next">下一页</button>
+      <button type="button" id="picture-prev"><svg class="icon" aria-hidden="true"><use href="/static/icons.svg#left"/></svg>上一页</button>
+      <span id="picture-page" aria-live="polite"></span>
+      <button type="button" id="picture-next">下一页<svg class="icon" aria-hidden="true"><use href="/static/icons.svg#right"/></svg></button>
     </nav>
   </section>
 </main>
@@ -302,6 +332,35 @@
       <button type="submit" id="ed-run" class="main">生成新版本</button>
       <button id="ed-done" class="main" type="button" hidden>查看新版本</button>
     </div>
+  </form>
+</dialog>
+
+<dialog id="clear-dialog" aria-labelledby="clear-title" aria-describedby="clear-description">
+  <header><svg class="icon" aria-hidden="true"><use href="/static/icons.svg#eraser"/></svg><h2 id="clear-title"></h2></header>
+  <p id="clear-description"></p>
+  <footer>
+    <button type="button" class="calm" id="clear-cancel" autofocus>取消</button>
+    <button type="button" class="main" id="clear-confirm">确认清空</button>
+  </footer>
+</dialog>
+
+<dialog id="retry-dialog" aria-labelledby="retry-title">
+  <form id="retry-form">
+    <header><h2 id="retry-title">重新生成视频</h2>
+      <button class="quiet" id="retry-close" type="button" aria-label="关闭重试"><svg class="icon"><use href="/static/icons.svg#x"/></svg></button>
+    </header>
+    <div class="retry-source"><img id="retry-frame" alt="原视频首帧"><div><strong id="retry-source-label"></strong><p id="retry-prompt"></p></div></div>
+    <label>视频模型<select id="retry-model" required></select></label>
+    <div class="retry-options">
+      <label>视频时长<select id="retry-seconds" required></select></label>
+      <label id="retry-size-label">分辨率<select id="retry-size"></select></label>
+    </div>
+    <p id="retry-note" role="status"></p>
+    <p class="problem" id="retry-error" role="alert" hidden></p>
+    <a id="retry-config" href="/my-config" hidden>前往我的配置</a>
+    <p id="retry-bill"></p>
+    <footer><button class="calm" id="retry-cancel" type="button">取消</button>
+      <button class="main" id="retry-submit" type="submit">确认重新生成</button></footer>
   </form>
 </dialog>
 
