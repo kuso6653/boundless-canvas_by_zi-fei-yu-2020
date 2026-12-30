@@ -57,13 +57,57 @@ function modelDirectory({ site = false, data, rows, refresh, invalidate }) {
     return line;
   }
 
+  // 按用户和页面记住折叠状态。禁用本地存储时仍保留本页的选择。
+  let folded, foldKey;
+  function setFolded(id, closed) {
+    if (closed) folded.add(id);
+    else folded.delete(id);
+    try { localStorage.setItem(foldKey, JSON.stringify([...folded])); } catch { /* 仅在本页生效 */ }
+  }
+
+  function vendorCard(group, tools, index) {
+    const count = group.items.length;
+    const summary = site ? "已启用 " + group.items.filter((m) => m.enabled).length + " / " + count : count + " 个模型";
+    const details = group.shared ? el("small", {}, "由管理员维护，按授权使用") :
+      el("small", { className: "supplier-origin" },
+        el("span", { textContent: new URL(group.base_url).host, title: group.base_url }),
+        el("span", { textContent: group.masked }));
+    const body = el("div", { className: "vendor-models", id: "vendor-models-" + index, hidden: folded.has(group.id) });
+    const toggle = button("", () => {
+      body.hidden = !body.hidden;
+      toggle.setAttribute("aria-expanded", String(!body.hidden));
+      setFolded(group.id, body.hidden);
+    }, "vendor-toggle");
+    toggle.setAttribute("aria-controls", body.id);
+    toggle.setAttribute("aria-expanded", String(!body.hidden));
+    toggle.append(icon("right"),
+      el("span", { className: "monogram", ariaHidden: "true", textContent: group.shared ? "管" : Array.from(group.name)[0].toUpperCase() }),
+      el("span", { className: "vendor-info" },
+        el("span", { className: "vendor-title" }, el("strong", { textContent: group.name }), el("small", { textContent: summary })), details));
+    const card = el("section", { className: group.shared ? "vendor shared" : "vendor" },
+      el("header", {}, el("h3", {}, toggle), tools), body);
+    if (!count) body.append(button("暂无模型，点击添加", () => openModel(group, "auto"), "link empty-models"));
+    return { card, body };
+  }
+
   function draw() {
+    const key = "canvas:folded:" + root + ":" + state.me.name;
+    if (key !== foldKey) {
+      foldKey = key;
+      try { folded = new Set(JSON.parse(localStorage.getItem(key) || "[]")); }
+      catch { folded = new Set(); }
+    }
     const canEdit = site || state.access.personal;
     const all = site ? data().models : rows();
-    const groups = suppliers().map((s) => ({ ...s, items: all.filter((m) => m.supplier === s.id) }));
-    const shared = all.filter((m) => m.shared);
-    if (shared.length) groups.push({ id: "shared", name: "管理员共享", items: shared, shared: true });
-    const picks = [], list = [];
+    const groups = suppliers().map((s) => ({ ...s, items: all.filter((m) => !m.shared && m.supplier === s.id) }));
+    const shared = new Map();
+    for (const m of all.filter((item) => item.shared)) {
+      const label = m.supplier_name || "";
+      if (!shared.has(label)) shared.set(label, { id: "shared:" + label, name: label || "共享模型", items: [], shared: true });
+      shared.get(label).items.push(m);
+    }
+    groups.push(...shared.values());
+    const picks = [], list = [], sharedList = [];
     let count = 0;
     for (const [kind, label] of Object.entries(categories)) {
       const current = all.find((m) => m.category === kind && selected(kind) === m.id);
@@ -71,12 +115,13 @@ function modelDirectory({ site = false, data, rows, refresh, invalidate }) {
       for (const group of groups) {
         const items = group.items.filter((m) => m.category === kind && m.enabled !== false);
         if (!items.length) continue;
-        const section = el("optgroup", { label: group.name });
+        const source = group.shared ? "管理员共享 · " + group.name : group.name;
+        const section = el("optgroup", { label: source });
         for (const m of items) {
           const title = m.name || m.model || label;
           const duplicate = items.some((other) => other.id !== m.id && (other.name || other.model) === title);
           const detail = duplicate ? [titleOf(m), protocols[kind][m.protocol]].filter(Boolean).join(" · ") : title;
-          section.append(option(m.id, group.name + " / " + detail));
+          section.append(option(m.id, source + " / " + detail));
         }
         select.append(section);
       }
@@ -96,7 +141,7 @@ function modelDirectory({ site = false, data, rows, refresh, invalidate }) {
     }
     if (!site) $("chosen").textContent = count + " / 3 已配置";
     $("model-picks").replaceChildren(...picks);
-    for (const group of groups) {
+    for (const [index, group] of groups.entries()) {
       const tools = el("div", { className: "actions" });
       if (!group.shared) {
         const edit = button("", () => openSupplier(group), "quiet");
@@ -105,16 +150,9 @@ function modelDirectory({ site = false, data, rows, refresh, invalidate }) {
         const remove = button("", () => removeSupplier(group), "quiet remove");
         remove.title = remove.ariaLabel = "删除供应商 " + group.name;
         remove.append(icon("bin"));
-        tools.append(button("＋ 模型", () => openModel(group, "auto"), "link"), edit, remove);
+        tools.append(button("＋ 添加模型", () => openModel(group, "auto"), "link"), edit, remove);
       }
-      const details = group.shared ? el("small", {}, "按管理员授权使用") :
-        el("small", { className: "supplier-origin" },
-          el("span", { textContent: new URL(group.base_url).host, title: group.base_url }),
-          el("span", { textContent: group.masked }));
-      const block = el("section", { className: "vendor" },
-        el("header", {}, el("span", { className: "monogram", ariaHidden: "true", textContent: Array.from(group.name)[0].toUpperCase() }),
-          el("div", {}, el("h3", { textContent: group.name }), details), tools));
-      if (!group.items.length) block.append(el("small", { className: "empty", textContent: "还没有模型，点击「＋ 模型」开始配置。" }));
+      const { card, body } = vendorCard(group, tools, index);
       for (const item of group.items) {
         const current = selected(item.category) === item.id;
         const tools = el("div", { className: "actions" });
@@ -151,15 +189,16 @@ function modelDirectory({ site = false, data, rows, refresh, invalidate }) {
           extra.push(diagnostics(item));
         }
         const note = facts.filter(Boolean).join(" · ");
-        block.append(el("div", { className: "binding" },
+        body.append(el("div", { className: "binding" },
           el("span", { className: "kind " + item.category, textContent: categories[item.category] }),
           el("div", {}, el("strong", { textContent: titleOf(item) }), el("small", { textContent: note })), ...extra, tools));
       }
-      list.push(block);
+      (group.shared ? sharedList : list).push(card);
     }
-    if (!list.length) list.push(el("p", { className: "empty", textContent: canEdit ?
-      "点击「添加供应商」保存接口地址和密钥，再为它添加模型。" : "尚无可用模型，请联系管理员授权。" }));
+    if (canEdit && !list.length) list.push(el("p", { className: "directory-empty",
+      textContent: "点击「添加供应商」保存接口地址和密钥，再为它添加模型。" }));
     $("supplier-list").replaceChildren(...list);
+    if (!site) $("shared-list").replaceChildren(...sharedList);
     if (site) $("notice").textContent = "用户已选择的默认模型优先。";
   }
 
@@ -252,6 +291,7 @@ function modelDirectory({ site = false, data, rows, refresh, invalidate }) {
     }
     run(async () => {
       const { id } = await send(root + "/suppliers/" + action, body);
+      if (action === "delete") setFolded(old.id, false);
       $("supplier-dialog").close();
       await refresh(true);
       if (!old && supplierById(id)) openModel(supplierById(id), nextCategory);
@@ -472,6 +512,7 @@ function modelDirectory({ site = false, data, rows, refresh, invalidate }) {
         if (canonical && (body.protocol === "auto" || (suggestions[body.protocol] || []).includes(canonical))) body.model = canonical;
       }
       const saved = await send(modelPath + "save", body);
+      setFolded(body.supplier_id, false);
       $("model-dialog").close();
       await refresh(true);
       if (site) {

@@ -15,7 +15,11 @@ function rows() {
     if (!ids.has(c.id)) models.push({ ...c, category: "video", shared: !personalEngine(c.id),
       protocol: c.kind, name: c.name || c.model || "视频接口" });
   }
-  return models;
+  // 共享名称由服务端单独提供，模型别名本身也可能包含「·」。
+  return models.map((m) => {
+    const prefix = m.supplier_name && m.supplier_name + " · ";
+    return m.shared && prefix && m.name.startsWith(prefix) ? { ...m, name: m.name.slice(prefix.length) } : m;
+  });
 }
 
 function draw() {
@@ -26,13 +30,15 @@ function draw() {
   $("change-password").hidden = state.me.admin;
   $("account-note").textContent = state.me.admin ? "管理员的密码在服务器的 config.json 里修改。" :
     "忘记密码请联系管理员重置，重置会清除你保存的个人接口。";
-  $("new-supplier").hidden = !personal;
+  $("personal-directory").hidden = !personal;
   directory.draw();
-  const permissions = !personal ? "管理员已关闭个人配置，仅可使用授权的共享模型。" : "个人模型使用自己的账户付费，切换默认模型不会影响已提交的任务。";
+  const permissions = personal ? "" : "管理员已关闭个人配置，仅可使用授权的共享模型。";
   const available = state.shared_channels;
   const status = !available.configured ? "管理员尚未配置共享视频接口。" : !available.enabled ? "共享视频接口暂未启用。" :
     !state.access.shared ? "共享视频接口未授权。" : "";
-  $("access-note").textContent = permissions + status;
+  const hasShared = $("shared-list").childElementCount > 0;
+  $("shared-directory").hidden = personal && !hasShared;
+  $("access-note").textContent = permissions + (hasShared ? status : "暂无可用的共享模型，请联系管理员授权。");
   $("notice").textContent = !channelList().length ?
     (personal ? "添加视频模型后即可生成视频。" : "暂无视频模型，请联系管理员授权。") :
     !validEngine(defaultEngine()) ? "请选择默认视频模型。" : "切换后自动保存，下次创作时生效。";

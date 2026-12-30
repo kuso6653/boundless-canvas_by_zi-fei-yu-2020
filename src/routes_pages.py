@@ -39,10 +39,7 @@ def register(app, ctx):
         user = ctx.viewer(request)
         if not user:
             return RedirectResponse("/login", 303)
-        with studio.cond:
-            live = ctx.live_state(request, user, summary=True)
-            live["models"] = studio.model_view(user, editor=True)
-        return web_page("my-config.html", live)
+        return web_page("my-config.html", ctx.config_state(request, user))
 
     @app.get("/usage")
     @app.get("/admin/models")

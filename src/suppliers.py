@@ -51,14 +51,15 @@ def workspace(settings):
             "credentials": {cid: credentials[cid] for cid in suppliers}}
 
 
-def display_name(settings, row, fallback):
+def public_name(settings, row):
+    # 只公开原来已展示的名称，不向共享用户返回从地址推断的名称。
     vendor = settings.get("suppliers", {}).get(row.get("credential"))
-    if not vendor:
-        return fallback
-    # 由域名推断的名称仅在编辑器显示。
-    if vendor.get("inferred"):
-        return fallback
-    return vendor["name"] + " · " + fallback
+    return vendor["name"] if vendor and not vendor.get("inferred") else ""
+
+
+def display_name(settings, row, fallback):
+    name = public_name(settings, row)
+    return name + " · " + fallback if name else fallback
 
 
 def persist(store, user, settings, changes):

@@ -15,9 +15,19 @@ h2 { font-size: 21px; }
 .film i { width: 52px; height: 42px; border-radius: 2px; background: url("/static/sample/train.jpg") 48% 56% / cover; }
 .film i:nth-child(2) { background-size: 170%; }
 .film i:nth-child(3) { background-size: 235%; }
-#notice, #access-note, .empty { display: block; font-size: var(--t-xs); color: var(--soft); padding: 17px 24px; border-top: 1px solid var(--line); }
+#notice, .empty { display: block; font-size: var(--t-xs); color: var(--soft); padding: 17px 24px; border-top: 1px solid var(--line); }
 #notice { color: var(--ring); }
-.directory { min-width: 0; display: flex; flex-direction: column; gap: 18px; }
+.directory { min-width: 0; display: grid; gap: 28px; grid-template-columns: minmax(0, 1fr); }
+.directory-heading { display: grid; grid-template-columns: minmax(0, 1fr) auto; align-items: center; gap: 5px 10px; margin-bottom: 14px; }
+.directory-heading .main { grid-column: 2; grid-row: 1 / 3; padding: 0 14px; min-height: 38px; font-size: 14px; }
+.directory-heading p { grid-column: 1; }
+.directory-heading p, #access-note { font-size: var(--t-xs); color: var(--soft); }
+#access-note:not(:empty) { margin-top: 12px; }
+@media (max-width: 560px) {
+  .directory { gap: 22px; }
+  .directory-heading .main { grid-row: 1; padding-inline: 10px; }
+  .directory-heading p { grid-column: 1 / -1; }
+}
 @media(max-width:1080px) {
   .film i { width: 38px; }
   .preview { padding-left: 18px; }
@@ -49,7 +59,7 @@ h2 { font-size: 21px; }
   .preview { gap: 9px; padding: 16px 16px 24px; }
   .preview h2, h2 { font-size: 18px; }
   .film i { width: 33px; height: 33px; }
-  #notice, #access-note { padding: 14px 16px; }
+  #notice { padding: 14px 16px; }
   .quiet { padding-inline: 6px; }
 }
 @media(max-width:365px) { .film { display:none; } }

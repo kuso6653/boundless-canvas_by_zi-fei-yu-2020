@@ -7,6 +7,8 @@ from fastapi.responses import FileResponse, JSONResponse
 from starlette.exceptions import HTTPException
 
 import media
+import providers
+import suppliers
 from auth import SESSION_DAYS, LoginGuard
 from basics import Fail
 from httpkit import Slots, capped
@@ -90,6 +92,22 @@ class Context:
                          "image_mb": media.IMAGE_MAX_BYTES >> 20, "seconds": SECONDS,
                          "lengths": LENGTHS, "refs": media.REFS_MAX}
         return out
+
+    def config_state(self, request, user):
+        """按已授权的模型分组，供应商只返回公开名称，不传共享凭据或地址。"""
+        studio = self.studio
+        with studio.cond:
+            user = studio.latest_user(user)
+            live = self.live_state(request, user, summary=True)
+            live["models"] = studio.model_view(user, editor=True)
+            settings = studio.shared_models.settings
+            for item in (live["models"] or {}).get("models", []):
+                if item.get("shared"):
+                    item["supplier_name"] = suppliers.public_name(settings, settings["bindings"][item["id"]])
+            for item in live["channels"]:
+                if not providers.is_personal(item["id"]):
+                    item["supplier_name"] = suppliers.public_name(settings, studio.channels.get(item["id"]) or {})
+            return live
 
     def directory(self):
         return {"users": self.studio.user_list(), "registration": self.friends.registration,

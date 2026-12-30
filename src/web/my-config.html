@@ -42,12 +42,20 @@
       <p id="notice" role="status">切换后自动保存，下次创作时生效。</p>
     </section>
     <div class="directory">
-      <section class="suppliers" aria-labelledby="directory-title">
-        <header class="section-bar">
-          <h2 id="directory-title">供应商</h2>
-          <button type="button" class="main" id="new-supplier" hidden>＋ 添加供应商</button>
+      <section id="personal-directory" aria-labelledby="directory-title" hidden>
+        <header class="directory-heading">
+          <h2 id="directory-title">我的供应商</h2>
+          <button type="button" class="main" id="new-supplier">＋ 添加供应商</button>
+          <p>使用自己的接口，费用由个人账户承担。</p>
         </header>
-        <div id="supplier-list"></div>
+        <div class="vendor-list" id="supplier-list"></div>
+      </section>
+      <section id="shared-directory" aria-labelledby="shared-title" hidden>
+        <header class="directory-heading">
+          <h2 id="shared-title">管理员共享</h2>
+          <p>费用由站点承担，可选为默认模型。</p>
+        </header>
+        <div class="vendor-list" id="shared-list"></div>
         <p id="access-note"></p>
       </section>
       <section class="suppliers" aria-labelledby="account-title">

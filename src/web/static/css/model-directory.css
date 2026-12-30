@@ -9,20 +9,37 @@
 .pick { min-width: 0; }
 .section-bar { justify-content: space-between; padding: 18px 24px; }
 .section-bar .main { font-size: 14px; min-height: 38px; padding: 0 14px; }
-.vendor { padding: 0 24px; border-top: 1px solid var(--line); }
-.vendor > header, .binding { display: grid; grid-template-columns: 44px minmax(0, 1fr) auto; align-items: center; gap: 12px; padding: 16px 0; }
-.monogram { display: grid; place-items: center; width: 44px; height: 44px; border-radius: 13px; background: var(--pine); color: var(--butter); font-size: 20px; font-weight: 700; }
-.vendor h3 { font-size: 17px; overflow-wrap: anywhere; }
-.vendor small, .binding strong { display: block; overflow-wrap: anywhere; }
-.vendor small { color: var(--soft); font-size: 13px; margin-top: 3px; }
-.vendor .supplier-origin { display: flex; flex-wrap: wrap; gap: 0 10px; }
+
+/* 供应商标题与模型操作各自独立，折叠时保留供应商操作。 */
+.vendor-list { display: grid; grid-template-columns: minmax(0, 1fr); gap: 14px; container-type: inline-size; }
+.vendor { overflow: hidden; background: var(--panel); border: 1px solid var(--line); border-radius: 16px; }
+.vendor > header { display: flex; align-items: center; padding-right: 14px; background: color-mix(in srgb, #4a9b79 12%, var(--panel)); }
+.vendor.shared > header { background: color-mix(in srgb, #488bbf 13%, var(--panel)); }
+.vendor h3 { flex: 1; min-width: 0; }
+.vendor-toggle { display: grid; grid-template-columns: 18px 40px minmax(0, 1fr); align-items: center; gap: 10px; padding: 14px 12px; width: 100%; text-align: left; }
+.vendor-toggle:focus-visible { outline-offset: -4px; border-radius: var(--r-m); }
+.vendor-toggle:hover strong { color: var(--ring); }
+.vendor-toggle .icon { width: 18px; color: var(--soft); stroke-width: 2.2; }
+.vendor-toggle[aria-expanded=true] .icon { transform: rotate(90deg); }
+.monogram { display: grid; place-items: center; width: 40px; height: 40px; border-radius: 11px; background: var(--pine); color: var(--butter); font-size: 19px; font-weight: 700; }
+.shared .monogram { background: #1d4b52; }
+.vendor-info { display: grid; grid-template-columns: minmax(0, 1fr); gap: 3px; font-size: 17px; line-height: 1.4; font-weight: 400; }
+.vendor-title, .supplier-origin { display: flex; flex-wrap: wrap; align-items: baseline; gap: 2px 10px; }
+.binding strong { display: block; overflow-wrap: anywhere; }
+.vendor small { color: var(--soft); font-size: 13px; overflow-wrap: anywhere; }
+.vendor-title strong { min-width: 0; overflow-wrap: anywhere; }
+.vendor-title small, .supplier-origin span:last-child { white-space: nowrap; font-variant-numeric: tabular-nums; }
+.vendor-title small { font-size: 12px; }
 .supplier-origin span:first-child { min-width: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-.supplier-origin span:last-child { white-space: nowrap; font-variant-numeric: tabular-nums; }
-.vendor .empty { padding: 10px 0 18px; }
-.binding { padding: 12px 0; border-top: 1px dashed var(--line); font-size: 14px; }
-.binding:last-child { margin-bottom: 7px; }
+.vendor > header .link { padding: 0 11px; border-radius: var(--r-s); background: var(--panel); border: 1px solid var(--line); }
+.vendor > header .link:hover { border-color: var(--ring); text-decoration: none; }
+.vendor-models { padding: 0 18px 0 40px; border-top: 1px solid var(--line); }
+.directory-empty { padding: 18px; border: 1px dashed var(--line); border-radius: var(--r-m); color: var(--soft); font-size: var(--t-s); background: var(--panel); }
+.empty-models { min-height: 56px; }
+.binding { display: grid; grid-template-columns: 44px minmax(0,1fr) auto; align-items: center; gap: 12px; padding: 12px 0; font-size: 14px; }
+.binding + .binding { border-top: 1px solid var(--line); }
 .binding strong { font-weight: 600; }
-.binding small { font-size: 12px; }
+.binding small { display: block; font-size: 12px; margin-top: 3px; }
 .kind { text-align: center; background: var(--well); color: var(--soft); padding: 3px 0; border-radius: 6px; font-size: 13px; font-weight: 600; }
 .kind.video { color: var(--light-deep); background: var(--light-wash); }
 .kind.image { color: var(--on-sky); background: var(--sky); }
@@ -32,10 +49,18 @@
 .actions .remove { color: var(--bad); }
 .actions .remove:hover { background: var(--light-wash); }
 .vendor > header .actions .quiet { min-width: 34px; }
-@media(max-width: 420px) {
-  .vendor > header .actions { gap: 2px; }
-  .vendor > header .actions .quiet { min-width: 30px; padding: 0 4px; }
-  .binding .actions { flex-wrap: wrap; }
+@container (max-width: 540px) {
+  .vendor > header { display: block; padding-right: 0; }
+  .vendor-toggle { grid-template-columns: 16px 36px minmax(0, 1fr); padding: 12px 12px 10px; gap: 8px; }
+  .vendor-info { font-size: 16px; }
+  .monogram { width: 36px; height: 36px; }
+  .vendor > header .actions:not(:empty) { width: 100%; padding: 0 12px 10px; justify-content: flex-end; gap: 5px; }
+  .vendor > header .actions .link { margin-right: auto; }
+  .vendor-models { padding-inline: 14px; }
+  .binding { grid-template-columns: 40px minmax(0,1fr); gap: 3px 8px; padding-block: 10px 6px; }
+  .binding .actions { grid-column: 1 / -1; justify-content: flex-end; flex-wrap: wrap; }
+  .shared .binding { grid-template-columns: 40px minmax(0,1fr) auto; padding-block: 12px; }
+  .shared .binding .actions { grid-column: 3; }
 }
 .link { min-height: 34px; }
 .current { color: var(--ring); font-weight: 600; gap: 3px; white-space: nowrap; }
@@ -85,13 +110,6 @@ dialog footer { padding: 14px 24px; border-top: 1px solid var(--line); bottom: 0
 .danger { margin-right: auto; color: var(--bad); }
 .problem { font-size: 14px; }
 @media(max-width:560px) {
-  .vendor { padding: 0 14px; }
-  .vendor > header, .binding { gap: 8px; grid-template-columns: 38px minmax(0,1fr) auto; }
-  .monogram { width: 38px; height: 38px; }
-  .binding > div:nth-child(2) { grid-column: 2 / -1; }
-  .binding .actions { grid-column: 2 / -1; justify-content: flex-end; }
-  .binding .actions:has(.current:only-child) { justify-content: flex-start; }
-  .binding { padding-block: 10px; gap: 3px 8px; }
   .section-bar, .content, dialog footer { padding: 14px 16px; }
   .section-bar .main { padding: 0 10px; }
   .pair { grid-template-columns: minmax(0,1fr) minmax(80px, 34%); }

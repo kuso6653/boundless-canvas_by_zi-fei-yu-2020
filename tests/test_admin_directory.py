@@ -51,6 +51,33 @@ def test_shared_image_legacy_protocol_is_one_editable_model(world):
     assert not gate.requests
 
 
+def test_config_groups_only_authorized_models_by_public_supplier_name(world):
+    w = world(stock=False)
+    admin, user, gate, grant = setup(w)
+    w.studio.http = gate.http()
+    vendor = supplier(admin, name="工作室 · 上海")
+    add_model(admin, vendor, "text", "chat", "custom-1")
+    add_model(admin, vendor, "video", "videos-json", "grok-imagine-video")
+    other = supplier(admin, name="备用站", url="https://other.example")
+    image = add_model(admin, other, "image", "images", "custom-2")
+    ok(admin.post(grant, json={"shared_text": True, "shared_image": False, "shared": True}))
+    path = "/api/my-config/state"
+    data = ok(user.get(path))
+    text, = data["models"]["models"]
+    video, = data["channels"]
+    assert text["supplier_name"] == video["supplier_name"] == "工作室 · 上海"
+    for endpoint in (path, "/my-config"):
+        raw = user.get(endpoint).text
+        assert all(value not in raw for value in (vendor["id"], KEY, SITE, vendor["masked"], "备用站", image["id"]))
+    ok(admin.post(grant, json={"shared_image": True, "shared": False}))
+    data = ok(user.get(path))
+    assert not data["channels"]
+    assert {m["supplier_name"] for m in data["models"]["models"]} == {"工作室 · 上海", "备用站"}
+    change(admin, "toggle", image)
+    assert "备用站" not in user.get(path).text
+    assert not gate.orders
+
+
 def test_shared_account_for_all_three_kinds(world):
     w = world(stock=False)
     admin, user, gate, grant = setup(w)

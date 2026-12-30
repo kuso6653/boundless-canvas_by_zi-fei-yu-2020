@@ -23,11 +23,7 @@ def register(app, ctx):
 
     @app.get("/api/my-config/state")
     def config_state(request: Request, user=Depends(ctx.current)):
-        with studio.cond:
-            user = studio.latest_user(user)
-            live = ctx.live_state(request, user, summary=True)
-            live["models"] = studio.model_view(user, editor=True)
-            return live
+        return ctx.config_state(request, user)
 
     @app.post("/api/my-config/suppliers/discover")
     async def discover(request: Request, user=Depends(ctx.writer)):
